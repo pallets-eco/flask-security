@@ -141,6 +141,9 @@ These configuration keys are used globally across all features.
     Specifies the Cache-Control header attributes to be sent with all responses from Flask-Security endpoints.
     Each entry in the dict is a (attribute, value) pair, where allowed attributes are
     defined in the Flask documentation https://flask.palletsprojects.com/en/stable/api/#flask.Response.cache_control.
+    ``True`` sends the directive with no value (``no-store``). ``False`` and ``None``
+    omit the directive. Any other value is the directive argument
+    (``{"max-age": 0}`` sends ``max-age=0``).
 
     .. note::
         Flask-Security does not pretend to handle the Cache-Control header for your application.

@@ -1400,3 +1400,30 @@ def test_cache_control_not_on_app_endpoints(app, client):
     assert response.cache_control.no_store
     response = client.get("/")
     assert "Cache-Control" not in response.headers
+
+
+def test_default_cache_control_header(client):
+    # Default SECURITY_CACHE_CONTROL must be bare directives. RFC 9111 gives
+    # no-store no argument, and private=True marks a field named "True".
+    response = client.get("/login")
+    assert response.headers["Cache-Control"] == "private, no-store"
+
+
+@pytest.mark.settings(
+    cache_control={
+        "public": True,
+        "private": False,
+        "no-store": None,
+        "max-age": 0,
+        "s-maxage": 120,
+        "no-cache": "Set-Cookie",
+        "x-fs-flag": True,
+        "x-fs-age": 5,
+    }
+)
+def test_cache_control_flags_and_valued_directives(client):
+    # True is a flag, False and None are omitted, other values are arguments.
+    response = client.get("/login")
+    assert response.headers["Cache-Control"] == (
+        "public, max-age=0, s-maxage=120, no-cache=Set-Cookie, x-fs-flag, x-fs-age=5"
+    )

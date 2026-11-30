@@ -1193,8 +1193,25 @@ def _csrf_cookie_handler(response: Response) -> Response:
 def _add_cache_control(resp: Response) -> Response:
     """Add cache control header attributes to response."""
     cc = _config_value("CACHE_CONTROL") or dict()
-    for attr, v in cc.items():
-        resp.cache_control[attr] = v
+    # One object: each assignment rewrites the response header.
+    cache_control = resp.cache_control
+    for attr, value in cc.items():
+        # False/None mean "do not send". True is a bare flag. Anything else
+        # (including 0) is a directive argument such as max-age=0.
+        if value is False or value is None:
+            continue
+        # Property setters store a flag as None, so the header is "no-store"
+        # rather than "no-store=True". Assigning True on the mapping renders
+        # the literal "=True" (no-store takes no argument, and private=True
+        # names a header field called True).
+        prop = attr.replace("-", "_")
+        descriptor = getattr(type(cache_control), prop, None)
+        if isinstance(descriptor, property) and descriptor.fset is not None:
+            setattr(cache_control, prop, value)
+        elif value is True:
+            cache_control[attr] = None
+        else:
+            cache_control[attr] = value
     return resp
 
 
