@@ -16,9 +16,7 @@ Features & Improvements
 Fixes
 +++++
 - (:issue:`1338`) :py:data:`SECURITY_CACHE_CONTROL` flags were sent as
-  ``private=True, no-store=True``. ``True`` is now a bare directive
-  (``private, no-store``). ``False`` and ``None`` omit the directive, and other
-  values stay arguments (``max-age=0``).
+  ``private=True, no-store=True`` instead of bare directives (``private, no-store``).
 - (:issue:`894`) Support two-factor authentication and WebAuthn MFA with Social Login
   (OAuth) in SPA mode via :py:data:`SECURITY_POST_OAUTH_TWO_FACTOR_VIEW`.
 - (:issue:`1317`) Delete any recovery codes when a user disables MFA (controlled by
