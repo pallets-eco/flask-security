@@ -94,6 +94,7 @@ from .utils import (
     _view_commit,
     allowed_auth_token,
     _td_format,
+    verify_hash,
 )
 from .tf_plugin import tf_verify_validity_token
 from .twofactor import tf_clean_session
@@ -994,7 +995,9 @@ def us_setup_validate(token: str) -> ResponseReturnValue:
         token, "us_setup", cv("US_SETUP_WITHIN")
     )
     # verify token is bound to current user GHSA-xmfm-chhh-ch9j
-    if state and hash_data(str(current_user.fs_uniquifier)) != state.get("uid", None):
+    if state and not verify_hash(
+        state.get("uid", None), str(current_user.fs_uniquifier)
+    ):
         invalid = True
     if invalid:
         m, c = get_message("API_ERROR")
