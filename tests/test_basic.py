@@ -1118,6 +1118,7 @@ def test_login_info(client):
     response = client.get("/login", headers={"Content-Type": "application/json"})
     assert response.status_code == 200
     assert response.cache_control.private
+    assert response.headers["Cache-Control"] == "private, no-store"
     assert response.json["response"]["user"]["email"] == "matt@lp.com"
     assert "last_update" in response.json["response"]["user"]
 
@@ -1380,11 +1381,12 @@ def test_auth_token_decorator(app, client_nc):
     assert response.status_code == 200
 
 
-@pytest.mark.settings(cache_control={"no-store": True})
+@pytest.mark.settings(cache_control={"no-store": None})
 def test_override_cache_control(app, client_nc):
     response = json_authenticate(client_nc)
     assert not response.cache_control.private
     assert response.cache_control.no_store
+    assert response.headers["Cache-Control"] == "no-store"
 
 
 @pytest.mark.settings(cache_control=None)
