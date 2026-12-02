@@ -3,8 +3,16 @@ Flask-Security Changelog
 
 Here you can see the full list of changes between each Flask-Security release.
 
-Version 5.9.3
--------------
+Version 5.9.4
+--------------
+
+Released December X, 2026
+
+Fixes
++++++
+
+Version 5.9.3 - PULLED
+----------------------
 
 Released November 19, 2026
 
