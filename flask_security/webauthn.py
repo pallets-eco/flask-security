@@ -106,6 +106,7 @@ from .utils import (
     simple_render_json,
     url_for_security,
     view_commit,
+    verify_hash,
     localize_callback,
 )
 
@@ -532,7 +533,9 @@ def webauthn_register_response(token: str) -> ResponseValue:
         token, "wan", get_within_delta("WAN_REGISTER_WITHIN")
     )
     # verify token is bound to current user GHSA-xmfm-chhh-ch9j
-    if state and hash_data(str(current_user.fs_uniquifier)) != state.get("uid", None):
+    if state and not verify_hash(
+        state.get("uid", None), str(current_user.fs_uniquifier)
+    ):
         invalid = True
     if invalid:
         m, c = get_message("API_ERROR")

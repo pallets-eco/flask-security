@@ -128,6 +128,7 @@ from .utils import (
     slash_url_suffix,
     url_for_security,
     view_commit,
+    verify_hash,
 )
 from .webauthn import (
     has_webauthn,
@@ -915,7 +916,9 @@ def two_factor_setup_validate(token: str) -> ResponseValue:
         token, "tf_setup", get_within_delta("TWO_FACTOR_SETUP_WITHIN")
     )
     # verify token is bound to current user GHSA-xmfm-chhh-ch9j
-    if state and hash_data(str(current_user.fs_uniquifier)) != state.get("uid", None):
+    if state and not verify_hash(
+        state.get("uid", None), str(current_user.fs_uniquifier)
+    ):
         invalid = True
     if invalid:
         m, c = get_message("API_ERROR")
