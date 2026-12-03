@@ -99,7 +99,7 @@ class FastHash(PasswordHash):
     @classmethod
     def verify(cls, secret, stored_hash, **context_kwds):
         # ignore salt on verify
-        parts = stored_hash.split("$")
+        parts = stored_hash.split("$", maxsplit=3)
         if isinstance(secret, bytes):
             secret = secret.decode()
         return secret == parts[3]
