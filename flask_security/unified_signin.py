@@ -81,7 +81,6 @@ from .utils import (
     get_url,
     get_within_delta,
     handle_already_auth,
-    hash_data,
     is_user_authenticated,
     localize_callback,
     login_user,
@@ -90,7 +89,6 @@ from .utils import (
     send_mail,
     url_for_security,
     view_commit,
-    verify_hash,
 )
 from .tf_plugin import tf_verify_validity_token
 from .twofactor import tf_clean_session
@@ -859,7 +857,7 @@ def us_setup() -> ResponseValue:
                 assert form.phone.data is not None
                 phone_number = _security.phone_util.get_canonical_form(form.phone.data)
             state = {
-                "uid": hash_data(str(current_user.fs_uniquifier)),
+                "uid": str(current_user.fs_uniquifier),
                 "totp_secret": totp,
                 "chosen_method": add_method,
                 "phone_number": phone_number,
@@ -979,9 +977,7 @@ def us_setup_validate(token: str) -> ResponseValue:
         token, "us_setup", get_within_delta("US_SETUP_WITHIN")
     )
     # verify token is bound to current user GHSA-xmfm-chhh-ch9j
-    if state and not verify_hash(
-        state.get("uid", None), str(current_user.fs_uniquifier)
-    ):
+    if state and (state.get("uid", None) != str(current_user.fs_uniquifier)):
         invalid = True
     if invalid:
         m, c = get_message("API_ERROR")
