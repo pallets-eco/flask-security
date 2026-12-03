@@ -284,6 +284,7 @@ class WebAuthnSigninResponseForm(Form, NextFormMixin):
     authentication_verification: VerifiedAuthentication
     user: UserMixin | None = None
     cred: WebAuthnMixin | None = None
+    identity: str | None = None
     # Set to True if this authentication qualifies as 'multifactor'
     mf_check: bool = False
 
@@ -318,6 +319,13 @@ class WebAuthnSigninResponseForm(Form, NextFormMixin):
         if not self.user:  # pragma: no cover
             self.credential.errors.append(
                 get_message("WEBAUTHN_ORPHAN_CREDENTIAL_ID")[0]
+            )
+            return False
+        # Ensure identity this credential is registered to is the same
+        # as the user attempting the signin.
+        if self.identity and (self.user.fs_uniquifier != self.identity):
+            self.credential.errors.append(
+                get_message("WEBAUTHN_UNKNOWN_CREDENTIAL_ID")[0]
             )
             return False
 
@@ -736,6 +744,7 @@ def webauthn_signin_response(token: str) -> ResponseReturnValue:
     form.user_verification = state["user_verification"]
     form.is_secondary = is_secondary
     form.is_verify = False
+    form.identity = session["tf_user_id"] if is_secondary else None
 
     if form.validate_on_submit():
         # update last use and sign count
@@ -906,23 +915,11 @@ def webauthn_verify_response(token: str) -> ResponseReturnValue:
     form.user_verification = state["user_verification"]
     form.is_secondary = False
     form.is_verify = True
+    form.identity = current_user.fs_uniquifier
 
     if form.validate_on_submit():
         assert form.cred
         assert form.user
-        # The assertion was cryptographically valid for `form.user`. For the
-        # reauthentication / verify flow, that user must also be the user
-        # currently logged in to this session - otherwise an attacker who
-        # owns any registered credential could satisfy a victim session's
-        # freshness gate by submitting their own credential's assertion.
-        if form.user.email != current_user.email:
-            m, c = get_message("WEBAUTHN_MISMATCH_USER_HANDLE")
-            if _security._want_json(request):
-                form.form_errors.append(m)
-                return base_render_json(form, include_user=False)
-            do_flash(m, c)
-            return redirect(url_for_security("wan_verify"))
-
         # update last use and sign count
         after_this_request(_view_commit)
         form.cred.lastuse_datetime = _security.datetime_factory()

@@ -1519,7 +1519,7 @@ def test_verify_rejects_cross_user_assertion(app, client, get_message):
     response = client.post(response_url, json=dict(credential=json.dumps(SIGNIN_DATA1)))
     assert response.status_code == 400
     assert response.json["response"]["errors"][0].encode("utf-8") == get_message(
-        "WEBAUTHN_MISMATCH_USER_HANDLE"
+        "WEBAUTHN_UNKNOWN_CREDENTIAL_ID"
     )
     with client.session_transaction() as sess:
         assert sess["fs_paa"] == old_paa
@@ -1531,7 +1531,7 @@ def test_verify_rejects_cross_user_assertion(app, client, get_message):
         follow_redirects=True,
     )
     assert b"<title>Reauthenticate</title>" in response.data
-    assert b"Credential user handle" in response.data
+    assert b"Unregistered passkey" in response.data
 
 
 @pytest.mark.settings(wan_allow_as_verify=None)
@@ -2029,7 +2029,7 @@ def test_cross_user_2fa(app, client, get_message):
     - Matt logs out and re-logs in providing password - this sets necessary state in
       his session
     - Matt steals an assertion from Joe and uses that to satisfy the second factor
-      and is now signed in as Joe (without needing Joes password).
+      and is now signed in as Joe (without needing Joe's password).
     """
     authenticate(client, email="joe@lp.com")
     register_options, response_url = _register_start_json(
@@ -2050,6 +2050,23 @@ def test_cross_user_2fa(app, client, get_message):
     response = json_authenticate(client, "matt@lp.com")
     assert response.json["response"]["tf_method"] == "webauthn"
     assert response.json["response"]["tf_required"]
+
+    # Have Matt get a Challenge
+    signin_options, response_url = _signin_start(client, "")
+    # Somehow Matt uses this challenge on Joe's device and gets a signed credential
+    response = client.post(
+        response_url,
+        json=dict(credential=json.dumps(SIGNIN_DATA1)),
+    )
+    assert response.status_code == 400
+    assert response.json["response"]["errors"][0].encode("utf-8") == get_message(
+        "WEBAUTHN_UNKNOWN_CREDENTIAL_ID"
+    )
+    """ Pre fix for GHSA-9cff-vx96-fwpv
+    assert response.status_code == 200
+    response = client.get("/profile", follow_redirects=False)
+    assert b"joe@lp.com" in response.data
+    """
 
 
 @pytest.mark.settings(multi_factor_recovery_codes=True)
