@@ -1944,3 +1944,35 @@ def test_cross_user(app, client, get_message):
     assert response.json["response"]["errors"][0].encode("utf-8") == get_message(
         "API_ERROR"
     )
+
+
+def test_cross_user_2fa(app, client, get_message):
+    """Test GHSA-9cff-vx96-fwpv
+    Using a passkey as the second factor must check that the passkey used actually
+    belongs to the user that passed the primary authentication.
+    - Joe sets up 2FA with password and passkey as second
+    - Matt sets up 2FA with password and passkey as second
+    - Matt logs out and re-logs in providing password - this sets necessary state in
+      his session
+    - Matt steals an assertion from Joe and uses that to satisfy the second factor
+      and is now signed in as Joe (without needing Joes password).
+    """
+    authenticate(client, email="joe@lp.com")
+    register_options, response_url = _register_start_json(
+        client, name="joekey", usage="secondary"
+    )
+    response = client.post(response_url, json=dict(credential=json.dumps(REG_DATA1)))
+    assert response.status_code == 200
+    logout(client)
+
+    authenticate(client, email="matt@lp.com")
+    register_options, response_url = _register_start_json(
+        client, name="mattkey", usage="secondary"
+    )
+    response = client.post(response_url, json=dict(credential=json.dumps(REG_DATA_UV)))
+    assert response.status_code == 200
+    logout(client)
+
+    response = json_authenticate(client, "matt@lp.com")
+    assert response.json["response"]["tf_method"] == "webauthn"
+    assert response.json["response"]["tf_required"]
