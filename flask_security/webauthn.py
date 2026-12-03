@@ -100,14 +100,12 @@ from .utils import (
     _get_post_login_redirect,
     _get_post_verify_redirect,
     get_url,
-    hash_data,
     login_user,
     lookup_identity,
     _propagate_next,
     simple_render_json,
     url_for_security,
     _view_commit,
-    verify_hash,
     localize_callback,
     allowed_auth_token,
     _td_format,
@@ -483,7 +481,7 @@ def webauthn_register() -> ResponseReturnValue:
                 == UserVerificationRequirement.REQUIRED
             )
         state = {
-            "uid": hash_data(str(current_user.fs_uniquifier)),
+            "uid": str(current_user.fs_uniquifier),
             "challenge": challenge,
             "name": form.clean_name,
             "usage": form.usage.data,
@@ -556,9 +554,7 @@ def webauthn_register_response(token: str) -> ResponseReturnValue:
         token, "wan", cv("WAN_REGISTER_WITHIN")
     )
     # verify token is bound to current user GHSA-xmfm-chhh-ch9j
-    if state and not verify_hash(
-        state.get("uid", None), str(current_user.fs_uniquifier)
-    ):
+    if state and (state.get("uid", None) != str(current_user.fs_uniquifier)):
         invalid = True
     if invalid:
         m, c = get_message("API_ERROR")
