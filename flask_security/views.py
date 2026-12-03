@@ -121,7 +121,6 @@ from .utils import (
     get_request_attr,
     get_url,
     _handle_already_auth,
-    hash_data,
     hash_password,
     is_user_authenticated,
     localize_callback,
@@ -135,7 +134,6 @@ from .utils import (
     _view_commit,
     allowed_auth_token,
     set_request_attr,
-    verify_hash,
 )
 from .webauthn import (
     has_webauthn,
@@ -875,7 +873,7 @@ def two_factor_setup() -> ResponseReturnValue:
         state_token = None
         if changing:
             state = {
-                "uid": hash_data(str(user.fs_uniquifier)),
+                "uid": str(user.fs_uniquifier),
                 "totp_secret": totp,
                 "method": pm,
                 "phone": phone,
@@ -995,9 +993,7 @@ def two_factor_setup_validate(token: str) -> ResponseReturnValue:
         token, "tf_setup", cv("TWO_FACTOR_SETUP_WITHIN")
     )
     # verify token is bound to current user GHSA-xmfm-chhh-ch9j
-    if state and not verify_hash(
-        state.get("uid", None), str(current_user.fs_uniquifier)
-    ):
+    if state and (state.get("uid", None) != str(current_user.fs_uniquifier)):
         invalid = True
     if invalid:
         m, c = get_message("API_ERROR")
