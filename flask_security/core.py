@@ -424,7 +424,7 @@ _default_config: dict[str, t.Any] = {
     "US_EMAIL_TEMPLATE": "security/email/us_instructions",
     "US_SETUP_WITHIN": timedelta(minutes=30),
     "US_SIGNIN_REPLACES_LOGIN": False,
-    "CACHE_CONTROL": {"private": True, "no-store": True},
+    "CACHE_CONTROL": {"private": None, "no-store": None},
     "CSRF_PROTECT_MECHANISMS": AUTHN_MECHANISMS,
     "CSRF_IGNORE_UNAUTH_ENDPOINTS": False,
     "CSRF_COOKIE_NAME": None,
