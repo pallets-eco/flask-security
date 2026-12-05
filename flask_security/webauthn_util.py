@@ -71,6 +71,9 @@ class WebauthnUtil:
         :param existing_options: Currently filled in registration options.
 
         Return a dict that will be sent in to py-webauthn generate_registration_options
+
+        If you set ``supported_pub_key_algs`` here, the registration response
+        is verified against the same list.
         """
         existing_options["authenticator_selection"] = self.authenticator_selection(
             user, usage
