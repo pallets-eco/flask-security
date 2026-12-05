@@ -20,7 +20,7 @@ Fixes
 - (:issue:`1317`) Delete any recovery codes when a user disables MFA (controlled by
   :py:data:`SECURITY_MULTI_FACTOR_RECOVERY_CODES_DELETE_ON_DISABLE`).
 - (:pr:`11334`) Replace libpass with passlib.
-- (:issue:`xx`) Verify a new passkey against the algorithms that were offered.
+- (:pr:`1352`) Verify a new passkey against the algorithms that were offered.
   Changing ``supported_pub_key_algs`` in :meth:`.WebauthnUtil.registration_options`
   had no effect on verification.
 
