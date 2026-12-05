@@ -54,6 +54,9 @@ try:
     from webauthn.authentication.verify_authentication_response import (
         VerifiedAuthentication,
     )
+    from webauthn.registration.generate_registration_options import (
+        default_supported_pub_key_algs,
+    )
     from webauthn.registration.verify_registration_response import VerifiedRegistration
     from webauthn.helpers import (
         options_to_json_dict,
@@ -72,6 +75,7 @@ try:
         UserVerificationRequirement,
     )
     from webauthn.helpers import bytes_to_base64url
+    from webauthn.helpers.cose import COSEAlgorithmIdentifier
 except ImportError:  # pragma: no cover
     pass
 
@@ -171,6 +175,7 @@ class WebAuthnRegisterResponseForm(Form):
     name: str
     usage: str
     user_verification: bool
+    algs: list[int] | None = None
     # this is returned to caller (not part of the client form)
     registration_verification: VerifiedRegistration
     transports: list[AuthenticatorTransport] = []
@@ -205,6 +210,10 @@ class WebAuthnRegisterResponseForm(Form):
                 expected_origin=_security.webauthn_util.origin(),
                 expected_rp_id=request.host.split(":")[0],
                 require_user_verification=self.user_verification,
+                supported_pub_key_algs=t.cast(
+                    "list[COSEAlgorithmIdentifier]",
+                    self.algs or default_supported_pub_key_algs,
+                ),
             )
             if _datastore.find_webauthn(credential_id=reg_cred.raw_id):
                 msg = get_message("WEBAUTHN_CREDENTIAL_ID_INUSE")[0]
@@ -494,6 +503,8 @@ def webauthn_register() -> ResponseReturnValue:
             "name": form.clean_name,
             "usage": form.usage.data,
             "user_verification": uv,
+            # Only accept a key that uses one of the algorithms we offered.
+            "algs": [p["alg"] for p in co_json["pubKeyCredParams"]],
         }
         state_token = _security.wan_serializer.dumps(state)
 
@@ -581,6 +592,7 @@ def webauthn_register_response(token: str) -> ResponseReturnValue:
     form.name = state["name"]
     form.usage = state["usage"]
     form.user_verification = state["user_verification"]
+    form.algs = state.get("algs")
     if form.validate_on_submit():
         # store away successful registration
         after_this_request(_view_commit)
