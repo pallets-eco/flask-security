@@ -10,6 +10,16 @@ Security Patterns
     case Flask won't push a new application context nor will it pop it at the end of the request - thus
     credential information could leak from one user request to another.
 
+.. danger::
+    Flask-Security needs to generate external URLs that point to your application
+    (for things like forgot-password). Flask-Security uses Flask's
+    `url_for <https://flask.palletsprojects.com/en/stable/api/#flask.Flask.url_for>`_
+    utility to generate these. This will use `SERVER_NAME <https://flask.palletsprojects.com/en/stable/config/#SERVER_NAME>`_
+    if configured or, if not, it will use the ``Host`` header from the request. The ``Host``
+    header MUST be validated - either by settings Flask's `TRUSTED_HOSTS <https://flask.palletsprojects.com/en/stable/config/#TRUSTED_HOSTS>`_
+    configuration or via some other mechanism.
+
+
 Authentication and Authorization
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 Flask-Security provides a set of authentication decorators:
