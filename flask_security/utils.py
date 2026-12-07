@@ -693,9 +693,13 @@ def url_for_security(endpoint: str, **values: t.Any) -> str:
     :param values: the variable arguments of the URL rule
     :param _external: if set to `True`, an absolute URL is generated. Server
       address can be changed via `SERVER_NAME` configuration variable which
-      defaults to `localhost`.
+      defaults to `localhost` OR the requests Host header.
     :param _anchor: if provided, this is added as anchor to the URL.
     :param _method: if provided, this explicitly specifies an HTTP method.
+
+    .. danger::
+        It is critical that your application validates the Request ``Host`` header
+        and/or configure Flask's SERVER_NAME/TRUSTED_HOSTS configuration variable.
     """
     endpoint = _get_security_endpoint_name(endpoint)
     # mypy is complaining about this - but I think it's wrong?
