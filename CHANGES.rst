@@ -3,8 +3,25 @@ Flask-Security Changelog
 
 Here you can see the full list of changes between each Flask-Security release.
 
-Version 5.8.4
--------------
+Version 5.8.5
+--------------
+
+Released December 8, 2026
+
+Fixes
+++++++
+- (:issue:`1340`) Regression caused by fix for GHSA-xmfm-chhh-ch9j.
+- (:issue:`1338`) Fix cache-control default configuration.
+- (:issue:`1335`) Missing break in error path of Webauthn.
+- (:pr:`1350`) Fix for GHSA-9cff-vx96-fwpv - identity-binding in webauthn 2FA
+
+Notes
++++++
+Outstanding state tokens will not be accepted - this shouldn't be a big issue
+since they all have fairly short lifetimes.
+
+Version 5.8.4 - PULLED
+-----------------------
 
 Released November 19, 2026
 
