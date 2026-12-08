@@ -2224,3 +2224,62 @@ def test_rc_kept_on_wan_delete_when_configured(app, client, get_message):
 
     response = client.post("/mf-recovery", json=dict(code=codes[0]))
     assert response.status_code == 200
+
+
+class AlgsWebauthnUtil(HackWebauthnUtil):
+    algs = [-8]  # EdDSA
+
+    def registration_options(self, user, usage, existing_options):
+        from webauthn.helpers.cose import COSEAlgorithmIdentifier
+
+        ro = super().registration_options(user, usage, existing_options)
+        ro["supported_pub_key_algs"] = [COSEAlgorithmIdentifier(a) for a in self.algs]
+        return ro
+
+
+class Es256WebauthnUtil(AlgsWebauthnUtil):
+    algs = [-7]
+
+
+@pytest.mark.webauthn(webauthn_util_cls=AlgsWebauthnUtil)
+def test_register_algs(client):
+    # The algorithms offered at registration are the ones accepted at verification.
+    authenticate(client)
+    register_options, response_url = _register_start_json(client)
+    assert [p["alg"] for p in register_options["pubKeyCredParams"]] == [-8]
+
+    # REG_DATA1 is an ES256 key - which we didn't offer.
+    response = client.post(response_url, json=dict(credential=json.dumps(REG_DATA1)))
+    assert response.status_code == 400
+    assert (
+        "Unsupported credential public key alg"
+        in response.json["response"]["field_errors"]["credential"][0]
+    )
+
+
+@pytest.mark.webauthn(webauthn_util_cls=Es256WebauthnUtil)
+def test_register_algs_offered(client):
+    authenticate(client)
+    register_options, response_url = _register_start_json(client)
+    assert [p["alg"] for p in register_options["pubKeyCredParams"]] == [-7]
+    response = client.post(response_url, json=dict(credential=json.dumps(REG_DATA1)))
+    assert response.status_code == 200
+
+
+def test_register_state_no_algs(app, client):
+    # A state token created before we stored the offered algorithms still works.
+    authenticate(client)
+    with app.test_request_context():
+        user = app.security.datastore.find_user(email="matt@lp.com")
+        state = {
+            "uid": str(user.fs_uniquifier),
+            "challenge": CHALLENGE,
+            "name": "testr1",
+            "usage": "secondary",
+            "user_verification": False,
+        }
+        token = app.security.wan_serializer.dumps(state)
+    response = client.post(
+        f"wan-register/{token}", json=dict(credential=json.dumps(REG_DATA1))
+    )
+    assert response.status_code == 200
