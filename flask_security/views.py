@@ -117,7 +117,6 @@ from .utils import (
     get_within_delta,
     get_url,
     handle_already_auth,
-    hash_data,
     hash_password,
     is_user_authenticated,
     localize_callback,
@@ -795,7 +794,7 @@ def two_factor_setup():
         state_token = None
         if changing:
             state = {
-                "uid": hash_data(str(user.fs_uniquifier)),
+                "uid": str(user.fs_uniquifier),
                 "totp_secret": totp,
                 "method": pm,
                 "phone": phone,
@@ -915,7 +914,7 @@ def two_factor_setup_validate(token: str) -> ResponseValue:
         token, "tf_setup", get_within_delta("TWO_FACTOR_SETUP_WITHIN")
     )
     # verify token is bound to current user GHSA-xmfm-chhh-ch9j
-    if state and hash_data(str(current_user.fs_uniquifier)) != state.get("uid", None):
+    if state and (state.get("uid", None) != str(current_user.fs_uniquifier)):
         invalid = True
     if invalid:
         m, c = get_message("API_ERROR")

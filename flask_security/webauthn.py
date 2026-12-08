@@ -99,7 +99,6 @@ from .utils import (
     get_post_verify_redirect,
     get_url,
     get_within_delta,
-    hash_data,
     login_user,
     lookup_identity,
     propagate_next,
@@ -271,6 +270,7 @@ class WebAuthnSigninResponseForm(Form, NextFormMixin):
     authentication_verification: VerifiedAuthentication
     user: UserMixin | None = None
     cred: WebAuthnMixin | None = None
+    identity: str | None = None
     # Set to True if this authentication qualifies as 'multifactor'
     mf_check: bool = False
 
@@ -307,6 +307,13 @@ class WebAuthnSigninResponseForm(Form, NextFormMixin):
                 get_message("WEBAUTHN_ORPHAN_CREDENTIAL_ID")[0]
             )
             return False
+        # Ensure identity this credential is registered to is the same
+        # as the user attempting the signin.
+        if self.identity and (self.user.fs_uniquifier != self.identity):
+            self.credential.errors.append(
+                get_message("WEBAUTHN_UNKNOWN_CREDENTIAL_ID")[0]
+            )
+            return False
 
         # Verify user Handle. 7.2.6
         if auth_cred.response.user_handle:
@@ -334,6 +341,7 @@ class WebAuthnSigninResponseForm(Form, NextFormMixin):
 
         if not self.user.is_active:
             self.credential.errors.append(get_message("DISABLED_ACCOUNT")[0])
+            return False
         if self.user.is_locked(self.credential.errors):
             return False
 
@@ -459,7 +467,7 @@ def webauthn_register() -> ResponseValue:
                 == UserVerificationRequirement.REQUIRED
             )
         state = {
-            "uid": hash_data(str(current_user.fs_uniquifier)),
+            "uid": str(current_user.fs_uniquifier),
             "challenge": challenge,
             "name": form.name.data,
             "usage": form.usage.data,
@@ -532,7 +540,7 @@ def webauthn_register_response(token: str) -> ResponseValue:
         token, "wan", get_within_delta("WAN_REGISTER_WITHIN")
     )
     # verify token is bound to current user GHSA-xmfm-chhh-ch9j
-    if state and hash_data(str(current_user.fs_uniquifier)) != state.get("uid", None):
+    if state and (state.get("uid", None) != str(current_user.fs_uniquifier)):
         invalid = True
     if invalid:
         m, c = get_message("API_ERROR")
@@ -710,6 +718,7 @@ def webauthn_signin_response(token: str) -> ResponseValue:
     form.user_verification = state["user_verification"]
     form.is_secondary = is_secondary
     form.is_verify = False
+    form.identity = session["tf_user_id"] if is_secondary else None
 
     if form.validate_on_submit():
         # update last use and sign count
@@ -870,23 +879,11 @@ def webauthn_verify_response(token: str) -> ResponseValue:
     form.user_verification = state["user_verification"]
     form.is_secondary = False
     form.is_verify = True
+    form.identity = current_user.fs_uniquifier
 
     if form.validate_on_submit():
         assert form.cred
         assert form.user
-        # The assertion was cryptographically valid for `form.user`. For the
-        # reauthentication / verify flow, that user must also be the user
-        # currently logged in to this session - otherwise an attacker who
-        # owns any registered credential could satisfy a victim session's
-        # freshness gate by submitting their own credential's assertion.
-        if form.user.email != current_user.email:
-            m, c = get_message("WEBAUTHN_MISMATCH_USER_HANDLE")
-            if _security._want_json(request):
-                form.form_errors.append(m)
-                return base_render_json(form, include_user=False)
-            do_flash(m, c)
-            return redirect(url_for_security("wan_verify"))
-
         # update last use and sign count
         after_this_request(view_commit)
         form.cred.lastuse_datetime = _security.datetime_factory()

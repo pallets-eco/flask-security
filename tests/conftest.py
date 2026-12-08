@@ -85,16 +85,28 @@ class FastHash(PasswordHash):
 
     @classmethod
     def hash(cls, secret, **kwds):
-        return f"$fh$1${secret}"
+        import random
+        import string
+
+        # generate new salt each time as shd256_crypt does
+        random_string = "".join(
+            random.choice(string.ascii_letters + string.digits) for _ in range(12)
+        )
+        if isinstance(secret, bytes):
+            secret = secret.decode()
+        return f"$fh${random_string}${secret}"
 
     @classmethod
     def verify(cls, secret, stored_hash, **context_kwds):
-        new_hash = f"$fh$1${secret}"
-        return new_hash == stored_hash
+        # ignore salt on verify
+        parts = stored_hash.split("$", maxsplit=3)
+        if isinstance(secret, bytes):
+            secret = secret.decode()
+        return secret == parts[3]
 
     @classmethod
     def identify(cls, stored_hash):
-        return stored_hash.startswith("$fh$1$")
+        return stored_hash.startswith("$fh$")
 
     @classmethod
     def using(cls, relaxed=False, **settings):
@@ -136,8 +148,7 @@ def app(request):
     app.config["SECURITY_PASSWORD_HASH"] = "fasthash"
     app.config["SECURITY_PASSWORD_SINGLE_HASH"] = True
     register_crypt_handler(FastHash)
-    # Make this hex_md5 for token tests
-    app.config["SECURITY_HASHING_SCHEMES"] = ["hex_md5"]
+    app.config["SECURITY_HASHING_SCHEMES"] = ["fasthash", "hex_md5"]
     app.config["SECURITY_DEPRECATED_HASHING_SCHEMES"] = []
     app.fs_constructor_args = (
         dict()

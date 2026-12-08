@@ -741,6 +741,48 @@ def test_disabled_account(app, client, get_message):
     )
 
 
+@pytest.mark.settings(wan_allow_user_hints=False)
+def test_disabled_account_no_login(app, client, get_message):
+    # https://github.com/pallets-eco/flask-security/issues/1335
+    # A disabled account must not be logged in even when a valid credential
+    # is provided: no authentication signal, no remember token, no login count.
+    authenticate(client)
+    register_options, response_url = _register_start_json(
+        client, name="testr3", usage="first"
+    )
+    response = client.post(response_url, json=dict(credential=json.dumps(REG_DATA1)))
+    assert response.status_code == 200
+    logout(client)
+
+    auths = []
+
+    @user_authenticated.connect_via(app)
+    def authned(myapp, user, **extra_args):
+        auths.append(user.email)
+
+    with app.test_request_context("/"):
+        user = app.security.datastore.find_user(email="matt@lp.com")
+        login_count = user.login_count
+        app.security.datastore.deactivate_user(user)
+        app.security.datastore.commit()
+
+    signin_options, response_url = _signin_start(client, "matt@lp.com")
+    response = client.post(
+        response_url,
+        json=dict(credential=json.dumps(SIGNIN_DATA1), remember=True),
+    )
+    assert response.status_code == 400
+    assert response.json["response"]["errors"][0].encode("utf-8") == get_message(
+        "DISABLED_ACCOUNT"
+    )
+    assert auths == []
+    assert not client.get_cookie("remember_token")
+
+    with app.test_request_context("/"):
+        user = app.security.datastore.find_user(email="matt@lp.com")
+        assert user.login_count == login_count
+
+
 def _locked(self, form_error):
     if self.email == "gal@lp.com":
         from flask import request
@@ -1457,7 +1499,7 @@ def test_verify_rejects_cross_user_assertion(app, client, get_message):
     response = client.post(response_url, json=dict(credential=json.dumps(SIGNIN_DATA1)))
     assert response.status_code == 400
     assert response.json["response"]["errors"][0].encode("utf-8") == get_message(
-        "WEBAUTHN_MISMATCH_USER_HANDLE"
+        "WEBAUTHN_UNKNOWN_CREDENTIAL_ID"
     )
     with client.session_transaction() as sess:
         assert sess["fs_paa"] == old_paa
@@ -1469,7 +1511,7 @@ def test_verify_rejects_cross_user_assertion(app, client, get_message):
         follow_redirects=True,
     )
     assert b"<title>Reauthenticate</title>" in response.data
-    assert b"Credential user handle" in response.data
+    assert b"Unregistered passkey" in response.data
 
 
 @pytest.mark.settings(wan_allow_as_verify=None)
@@ -1902,3 +1944,52 @@ def test_cross_user(app, client, get_message):
     assert response.json["response"]["errors"][0].encode("utf-8") == get_message(
         "API_ERROR"
     )
+
+
+def test_cross_user_2fa(app, client, get_message):
+    """Test GHSA-9cff-vx96-fwpv
+    Using a passkey as the second factor must check that the passkey used actually
+    belongs to the user that passed the primary authentication.
+    - Joe sets up 2FA with password and passkey as second
+    - Matt sets up 2FA with password and passkey as second
+    - Matt logs out and re-logs in providing password - this sets necessary state in
+      his session
+    - Matt steals an assertion from Joe and uses that to satisfy the second factor
+      and is now signed in as Joe (without needing Joe's password).
+    """
+    authenticate(client, email="joe@lp.com")
+    register_options, response_url = _register_start_json(
+        client, name="joekey", usage="secondary"
+    )
+    response = client.post(response_url, json=dict(credential=json.dumps(REG_DATA1)))
+    assert response.status_code == 200
+    logout(client)
+
+    authenticate(client, email="matt@lp.com")
+    register_options, response_url = _register_start_json(
+        client, name="mattkey", usage="secondary"
+    )
+    response = client.post(response_url, json=dict(credential=json.dumps(REG_DATA_UV)))
+    assert response.status_code == 200
+    logout(client)
+
+    response = json_authenticate(client, "matt@lp.com")
+    assert response.json["response"]["tf_method"] == "webauthn"
+    assert response.json["response"]["tf_required"]
+
+    # Have Matt get a Challenge
+    signin_options, response_url = _signin_start(client, "")
+    # Somehow Matt uses this challenge on Joe's device and gets a signed credential
+    response = client.post(
+        response_url,
+        json=dict(credential=json.dumps(SIGNIN_DATA1)),
+    )
+    assert response.status_code == 400
+    assert response.json["response"]["errors"][0].encode("utf-8") == get_message(
+        "WEBAUTHN_UNKNOWN_CREDENTIAL_ID"
+    )
+    """ Pre fix for GHSA-9cff-vx96-fwpv
+    assert response.status_code == 200
+    response = client.get("/profile", follow_redirects=False)
+    assert b"joe@lp.com" in response.data
+    """
