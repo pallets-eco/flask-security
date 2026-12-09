@@ -10,19 +10,20 @@ Released TBD
 
 Features & Improvements
 +++++++++++++++++++++++
-- (:pr:`xx`) Change SQLAlchemy model options to improve keeping the in-memory
+- (:pr:`1333`) Change SQLAlchemy model options to improve keeping the in-memory
   objects up to date.
-
-Fixes
-+++++
-- (:issue:`894`) Support two-factor authentication and WebAuthn MFA with Social Login
-  (OAuth) in SPA mode via :py:data:`SECURITY_POST_OAUTH_TWO_FACTOR_VIEW`.
-- (:issue:`1317`) Delete any recovery codes when a user disables MFA (controlled by
-  :py:data:`SECURITY_MULTI_FACTOR_RECOVERY_CODES_DELETE_ON_DISABLE`).
-- (:pr:`11334`) Replace libpass with passlib.
 - (:pr:`1352`) Verify a new passkey against the algorithms that were offered.
   Changing ``supported_pub_key_algs`` in :meth:`.WebauthnUtil.registration_options`
   had no effect on verification.
+- (:issue:`894`) Support two-factor authentication and WebAuthn MFA with Social Login
+  (OAuth) in SPA mode via :py:data:`SECURITY_POST_OAUTH_TWO_FACTOR_VIEW`.
+- (:pr:`11334`) Replace libpass with passlib.
+
+Fixes
++++++
+- (:issue:`1317`) Delete any recovery codes when a user disables MFA (controlled by
+  :py:data:`SECURITY_MULTI_FACTOR_RECOVERY_CODES_DELETE_ON_DISABLE`).
+
 
 Backwards Compatibility Concerns
 +++++++++++++++++++++++++++++++++
@@ -30,9 +31,20 @@ Backwards Compatibility Concerns
   cascade="all, delete, delete-orphan". The 'delete-orphan' option is new and must be
   added.
 
+Version 5.9.4
+--------------
 
-Version 5.9.3
--------------
+Released December 4, 2026
+
+Fixes
++++++
+- (:issue:`1340`) Regression caused by fix for GHSA-xmfm-chhh-ch9j.
+- (:issue:`1338`) Fix cache-control default configuration.
+- (:issue:`1335`) Missing break in error path of Webauthn.
+- (:pr:`1350`) Fix for GHSA-9cff-vx96-fwpv - identity-binding in webauthn 2FA
+
+Version 5.9.3 - PULLED
+----------------------
 
 Released November 19, 2026
 
@@ -189,8 +201,25 @@ Notes
   be added by the application. This model has been added to the `fsqla` and `sqla`
   all-inclusive models and their respective versions have been bumped.
 
-Version 5.8.4
--------------
+Version 5.8.5
+--------------
+
+Released December 8, 2026
+
+Fixes
+++++++
+- (:issue:`1340`) Regression caused by fix for GHSA-xmfm-chhh-ch9j.
+- (:issue:`1338`) Fix cache-control default configuration.
+- (:issue:`1335`) Missing break in error path of Webauthn.
+- (:pr:`1350`) Fix for GHSA-9cff-vx96-fwpv - identity-binding in webauthn 2FA
+
+Notes
++++++
+Outstanding state tokens will not be accepted - this shouldn't be a big issue
+since they all have fairly short lifetimes.
+
+Version 5.8.4 - PULLED
+----------------------
 
 Released November 19, 2026
 
@@ -272,8 +301,8 @@ Docs and Chores
 - (:pr:`1199`) Update it_IT translations (gissimo)
 - (:pr:`1185`) Change external facing terminology from 'Social OAuth' to 'Social Login'.
 
-Version 5.7.2
--------------
+Version 5.7.2 - PULLED
+----------------------
 
 Released November 21, 2026
 
