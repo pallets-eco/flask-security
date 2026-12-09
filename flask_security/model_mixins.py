@@ -4,8 +4,8 @@ flask_security.model_mixins
 
 Flask-Security mixins for database models.
 
-These are used by appliactions to build their class User.
-Note that methods defined here shoudl NOT perform datastore operations.
+These are used by appliactions to build their model classes.
+Note that methods defined here should NOT perform datastore operations.
 
 :copyright: (c) 2026-2026 by J. Christopher Wagner (jwag).
 :license: MIT, see LICENSE for more details.
@@ -19,8 +19,6 @@ import typing as t
 
 from .proxies import current_app, _security
 from .signals import user_failed_authn
-from .twofactor import tf_send_security_token
-from .unified_signin import us_send_security_token
 from .utils import (
     _config_value as cv,
     get_message,
@@ -109,7 +107,7 @@ class UserMixin(BaseUserMixin):
 
     if t.TYPE_CHECKING:  # pragma: no cover
         # These are defined in the application's Model files.
-        id: int
+        id: int  # N.B. application can change this name
         email: str
         username: str | None
         password: str | None
@@ -134,8 +132,18 @@ class UserMixin(BaseUserMixin):
         roles: list[RoleMixin]
         webauthn: list[WebAuthnMixin]
         refresh_trackers: list[RefreshTrackerMixin]
+        session_trackers: list[SessionTrackerMixin]
 
         def __init__(self, **kwargs: t.Any): ...
+
+    @classmethod
+    def get_pk_name(cls) -> str:
+        """Primary key name for User (default 'id'). If an application chooses
+           to change this in their model, then need to override this.
+
+        .. versionadded:: 5.10.0
+        """
+        return "id"
 
     def get_id(self) -> str:
         """Returns the user identification attribute. 'Alternative-token' for
@@ -316,6 +324,8 @@ class UserMixin(BaseUserMixin):
 
         .. versionadded:: 3.4.0
         """
+        from .unified_signin import us_send_security_token
+
         try:
             us_send_security_token(self, method, **kwargs)
         except Exception:
@@ -334,6 +344,8 @@ class UserMixin(BaseUserMixin):
 
         .. versionadded:: 3.4.0
         """
+        from .twofactor import tf_send_security_token
+
         try:
             tf_send_security_token(self, method, **kwargs)
         except Exception:
@@ -379,7 +391,7 @@ class UserMixin(BaseUserMixin):
     def track_failed_authn(self, auth_type: str, tfa: bool = False) -> None:
         """Called when a user fails to authenticate.
 
-        The following flask-Security endpoints call this:
+        The following Flask-Security endpoints call this:
 
             - security.login
             - security.verify
@@ -487,3 +499,35 @@ class RefreshTrackerMixin:
         last_used_at: datetime
 
         def __init__(self, **kwargs: t.Any): ...
+
+
+class SessionTrackerMixin:
+    if t.TYPE_CHECKING:  # pragma: no cover
+        id: int
+        fs_uniquifier: str
+        session_id: str
+        expires_at: datetime
+        prev_session_id: str
+        prev_expires_at: datetime
+        create_datetime: datetime
+        user_id: int
+
+        def __init__(self, **kwargs: t.Any): ...
+
+    def check_session(self, user: UserMixin, check_prev: bool = False) -> str | None:
+        """Return None if the session is valid.
+        Return a message if not.
+
+        The fs_uniquifier check covers cases like change-password.
+
+        The user record associated with this session can be used for
+        user-specific session validation checks.
+        """
+        expires = self.prev_expires_at if check_prev else self.expires_at
+        if (
+            not expires
+            or expires < _security.datetime_factory()
+            or self.fs_uniquifier != user.fs_uniquifier
+        ):
+            return get_message("SESSION_EXPIRED")[0]
+        return None

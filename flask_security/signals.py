@@ -43,6 +43,10 @@ reset_password_instructions_sent: NamedSignal = signals.signal(
     "password-reset-instructions-sent"
 )
 
+session_tracker_created: NamedSignal = signals.signal("session-tracker-created")
+
+session_regenerated: NamedSignal = signals.signal("session-regenerated")
+
 tf_code_confirmed: NamedSignal = signals.signal("tf-code-confirmed")
 
 tf_profile_changed: NamedSignal = signals.signal("tf-profile-changed")

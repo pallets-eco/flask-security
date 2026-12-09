@@ -44,6 +44,7 @@ from flask_principal import AnonymousIdentity, Identity, identity_changed, Need
 from flask_wtf import csrf, FlaskForm
 from wtforms import ValidationError
 from itsdangerous import BadSignature, SignatureExpired
+from werkzeug.exceptions import Conflict, HTTPException
 from werkzeug.local import LocalProxy
 from werkzeug.datastructures import MultiDict
 
@@ -53,7 +54,7 @@ from .signals import user_authenticated
 
 if t.TYPE_CHECKING:  # pragma: no cover
     from flask import Flask
-    from flask.typing import ResponseValue
+    from flask.typing import ResponseValue, ResponseReturnValue
     from flask_security import UserMixin
 
 localize_callback: t.Callable[..., str] = LocalProxy(
@@ -205,7 +206,8 @@ def login_user(
 ) -> bool:
     """Perform the login routine.
 
-    If :py:data:`SECURITY_TRACKABLE` is used, make sure you commit changes after this
+    If :py:data:`SECURITY_TRACKABLE` or :py:data:`SECURITY_SESSION_PROTECTION` are set,
+    make sure you commit changes after this
     request (i.e. ``app.security.datastore.commit()``).
 
     :param user: The user to login
@@ -241,6 +243,18 @@ def login_user(
 
         _datastore.put(user)
 
+    if _security.session_protection:
+        from .session import session_regenerate, setup_new_session_tracker
+
+        # If there is an existing session record - generate new session id
+        # this is part of preventing session fixation attacks
+        # N.B. session_regenerate can throw a Conflict exception - ensure
+        # that any emails, signals, etc are AFTER this.
+        if sess_tracker := get_request_attr("fs_session_tracker"):
+            session_regenerate(user, sess_tracker)
+        else:
+            setup_new_session_tracker(user)
+
     session["fs_cc"] = "set"  # CSRF cookie
     session["fs_paa"] = time.time()  # Primary authentication at - timestamp
 
@@ -259,15 +273,21 @@ def login_user(
     return True
 
 
-def logout_user() -> None:
+def logout_user() -> bool:
     """Logs out the current user.
 
     This will also clean up the remember me cookie if it exists.
 
     This sends an ``identity_changed`` signal to note that the current
     identity is now the `AnonymousIdentity`
-    """
 
+    If the :py:data:`SECURITY_SESSION_PROTECTION` feature is enabled, then
+    as part of logout the session tracker is deleted (and therefore may require
+    a commit)
+
+    Returns True if caller should commit the datastore, False otherwise.
+    """
+    db_updated = False
     for key in (
         "identity.name",
         "identity.auth_type",
@@ -276,6 +296,15 @@ def logout_user() -> None:
         "fs_oauth_next",
     ):
         session.pop(key, None)
+
+    if _security.session_protection:
+        # If there is an existing session record - delete it - this is part of
+        # preventing session fixation attacks
+        if sess_tracker := get_request_attr("fs_session_tracker"):
+            _datastore.delete_session_tracker(current_user, sess_tracker)
+            db_updated = True
+            session.pop(_config_value("SESSION_ID_NAME"), None)
+            set_request_attr("fs_session_tracker", None)
 
     # Clear csrf token between sessions.
     # Ideally this would be handled by Flask-WTF but...
@@ -297,6 +326,7 @@ def logout_user() -> None:
         identity=AnonymousIdentity(),
     )
     _logout_user()
+    return db_updated
 
 
 def check_and_update_authn_fresh(
@@ -1211,6 +1241,24 @@ def allowed_auth_token(user: UserMixin) -> bool:
     ):
         return True
     return False
+
+
+class DatastoreConflict(Conflict):
+    """Thrown if the atomic update at the datastore level throws a DB error
+    session_trackers and refresh_trackers both do these atomic updates.
+    """
+
+    description = "The request conflicted with another request. Please try again."
+
+
+def handle_http_exception(e: HTTPException) -> ResponseReturnValue:
+    # we register this for specific internally generated exceptions
+    # e.g. DatastoreConflict
+    response = e.get_response()
+    if _security._want_json(request):
+        payload = json_error_response(errors=e.description)
+        return _security._render_json(payload, response.status_code, None, None)
+    return response
 
 
 def base_render_json(

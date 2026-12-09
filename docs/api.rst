@@ -55,6 +55,9 @@ User Object Helpers
 .. autoclass:: flask_security.RefreshTrackerMixin
    :members:
 
+.. autoclass:: flask_security.SessionTrackerMixin
+   :members:
+
 
 Datastores
 ----------
@@ -111,6 +114,11 @@ Datastores
 .. class:: FsRefreshTracker
 
     The RefreshTracker model. This must be provided by the application.
+    See :ref:`Models <models_topic>`.
+
+.. class:: FsSessionTracker
+
+    The SessionTracker model. This must be provided by the application.
     See :ref:`Models <models_topic>`.
 
 Packaged Models
@@ -395,6 +403,27 @@ sends the following signals.
     the `refresh_tracker` objects, and the `refresh_error` tuple.
 
     .. versionadded:: 5.9.0
+
+.. data:: session_tracker_created
+
+    Sent when a new session tracker is created as part of the
+    :py:data:`SECURITY_SESSION_PROTECTION` feature.
+    In addition to the app (which is the sender), it is passed the `user` and
+    the `session_tracker` objects.
+
+    .. versionadded:: 5.10.0
+
+.. data:: session_regenerated
+
+    Sent when a session tracker is regenerated - meaning an existing tracker
+    has a new session id generated. Sessions are regenerated when:
+
+        * Password is changed (/change)
+        * Verified (/verify, /us-verify, /wan-verify, /login/oauth-verify-response)
+
+    In addition to the app (which is the sender), it is passed the `session_tracker` object.
+
+    .. versionadded:: 5.10.0
 
 .. data:: tf_code_confirmed
 

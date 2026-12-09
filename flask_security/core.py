@@ -20,8 +20,12 @@ import typing as t
 import warnings
 
 from flask import current_app, g, session
-from flask_login import AnonymousUserMixin, LoginManager
-from flask_login import current_user
+from flask_login import (
+    AnonymousUserMixin,
+    LoginManager,
+    current_user,
+    user_loaded_from_cookie,
+)
 from flask_principal import Identity, Principal, RoleNeed, UserNeed, identity_loaded
 from itsdangerous import URLSafeTimedSerializer, URLSafeSerializer
 from passlib.context import CryptContext
@@ -68,6 +72,7 @@ from .recovery_codes import (
     MfRecoveryCodesForm,
     MfRecoveryCodesUtil,
 )
+from .session import _loaded_from_remember
 from .tf_plugin import TfPlugin, TwoFactorSelectForm
 from .tokens import RefreshTokenForm
 from .unified_signin import (
@@ -312,6 +317,11 @@ _default_config: dict[str, t.Any] = {
         "httponly": True,
         "secure": True,
     },
+    "SESSION_PROTECTION": False,
+    "SESSION_ID_NAME": "_sid",
+    "SESSION_MAX_AGE": timedelta(days=30),
+    "SESSION_GRACE_AGE": timedelta(seconds=20),
+    "SESSION_STRICT": False,
     "CONFIRM_SALT": "confirm-salt",
     "RESET_SALT": "reset-salt",
     "LOGIN_SALT": "login-salt",
@@ -573,6 +583,7 @@ _default_messages = {
     "REFRESH": (_("Please reauthenticate to access this page."), "info"),
     "REFRESH_TOKEN_INVALID": (_("Refresh token is invalid (%(reason)s)"), "error"),
     "REAUTHENTICATION_SUCCESSFUL": (_("Reauthentication successful"), "info"),
+    "SESSION_EXPIRED": (_("Session expired"), "error"),
     "ANONYMOUS_USER_REQUIRED": (
         _("You can only access this endpoint when not logged in."),
         "error",
@@ -739,13 +750,45 @@ class FormInfo:
 
 
 def _user_loader(user_id):
-    """Load based on fs_uniquifier (alternative_id).
+    """Load based on session cookie: either session id or fs_uniquifier.
     If the db model and db are properly configured and set there is no way we should
     ever see a null user_id. But it is clearly wrong.
+    N.B. This is called via Flask-Login - which will only call this if the session
+    cookie contains a user_id. So until we completely replace Flask-Login _user_id
+    will still have to be in the cookie - though we may or may not use it.
+    This can be called in 2 contexts - normally with the _user_id from the session
+    cookie - the second if there is no active session but there is a remember cookie.
     """
-    if not user_id:
-        return None
-    user = _security.datastore.find_user(fs_uniquifier=str(user_id))
+    user = None
+    if _security.session_protection:
+        set_request_attr("fs_session_tracker", None)
+        if session.get(cv("SESSION_ID_NAME"), None):
+            sess_tracker, user = _security.datastore.find_session_tracker(
+                session[cv("SESSION_ID_NAME")]
+            )
+            if sess_tracker and user:
+                if sess_tracker.check_session(user):
+                    return None
+            elif cv("SESSION_GRACE_AGE").total_seconds() > 0:
+                # Try previous session ID (with grace period)
+                sess_tracker, user = _security.datastore.find_session_tracker(
+                    session[cv("SESSION_ID_NAME")], find_prev=True
+                )
+                if sess_tracker and user:
+                    if sess_tracker.check_session(user, check_prev=True):
+                        return None
+
+            if not (sess_tracker and user):
+                return None
+            set_request_attr("fs_session_tracker", sess_tracker)
+        elif cv("SESSION_STRICT"):
+            return None
+        # Drop through allows compatibility with flask-login session cookies
+        # AND remember cookie
+    if not user:
+        if not user_id:
+            return None
+        user = _security.datastore.find_user(fs_uniquifier=str(user_id))
     if user and user.active:
         set_request_attr("fs_authn_via", "session")
         set_request_attr("fs_paa", session.get("fs_paa", 0))
@@ -826,6 +869,14 @@ def _get_login_manager(app, security):
     # Set Flask-Login handler so @login_required will have same behavior as
     # @auth_required
     lm.unauthorized_callback = security._unauthn_handler
+
+    # If we use our session protection feature - turn off Flask-Login's
+    if cv("SESSION_PROTECTION", app=app):
+        app.config["SESSION_PROTECTION"] = False
+        user_loaded_from_cookie.connect(_loaded_from_remember)
+    else:
+        # this is just for testing - signals aren't 'reset'
+        user_loaded_from_cookie.disconnect(_loaded_from_remember)
 
     # Note: since we redirect unauthenticated requests to us - we no longer need to
     # mess with Flask-Login login_view, or message settings.
@@ -1191,6 +1242,7 @@ class Security:
         self.passwordless: bool = False
         self.username_recovery: bool = False
         self.webauthn: bool = False
+        self.session_protection: bool = False
 
         self.support_mfa: bool = False
 
@@ -1330,6 +1382,7 @@ class Security:
             "changeable",
             "recoverable",
             "refresh_token",
+            "session_protection",
             "two_factor",
             "unified_signin",
             "username_recovery",

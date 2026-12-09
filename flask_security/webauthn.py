@@ -46,6 +46,7 @@ from functools import partial
 from flask import abort, after_this_request, request, session
 from flask import current_app
 from flask_login import current_user
+from flask_security.session import session_regenerate
 from wtforms import BooleanField, HiddenField, RadioField, StringField, SubmitField
 from .forms import NextFormMixin
 
@@ -940,6 +941,8 @@ def webauthn_verify_response(token: str) -> ResponseReturnValue:
 
         # verified - so set freshness time.
         session["fs_paa"] = time.time()
+        # regenerate session id
+        session_regenerate(form.user)
 
         if _security._want_json(request):
             return base_render_json(
