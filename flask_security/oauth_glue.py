@@ -14,6 +14,8 @@ from __future__ import annotations
 import time
 import typing as t
 
+from flask_security.session import session_regenerate
+
 try:
     # noinspection PyUnresolvedReferences
     from authlib.integrations.flask_client import OAuth
@@ -218,6 +220,8 @@ def oauth_verify_response(name: str) -> ResponseValue:
         return oauth_provider.oauth_response_failure("VERIFY_ERROR_VIEW", e)
     next_loc = session.pop("fs_oauth_next", None)
     if user and user.email == current_user.email:
+        # regenerate session id
+        session_regenerate(user)
         # verified - so set freshness time.
         session["fs_paa"] = time.time()
         if cv("REDIRECT_BEHAVIOR") == "spa":

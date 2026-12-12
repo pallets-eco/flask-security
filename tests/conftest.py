@@ -11,6 +11,7 @@ Test fixtures and what not
 
 from __future__ import annotations
 
+import copy
 from collections.abc import Mapping
 import sqlite3
 import gc
@@ -44,6 +45,7 @@ from flask_security import (
     SQLAlchemyUserDatastore,
     UserMixin,
     WebAuthnMixin,
+    SessionTrackerMixin,
     auth_required,
     auth_token_required,
     http_auth_required,
@@ -71,6 +73,12 @@ db_isolation = [
         id="SERIALIZABLE",
     ),
     pytest.param(dict(sqlalchemy_engine_options=dict()), id="DEFAULT"),
+]
+sp_param = [
+    pytest.param(dict(security_session_protection=True), id="session_protection-True"),
+    pytest.param(
+        dict(security_session_protection=False), id="session_protection-False"
+    ),
 ]
 
 
@@ -168,6 +176,7 @@ def app(request, pytestconfig):
         "recoverable",
         "registerable",
         "refresh_token",
+        "session_protection",
         "trackable",
         "two_factor",
         "unified_signin",
@@ -187,6 +196,7 @@ def app(request, pytestconfig):
     oauthlib_test = marker_getter("oauth")
     if oauthlib_test is not None:
         pytest.importorskip("authlib")
+        app.fs_constructor_args.update(**oauthlib_test.kwargs)
 
     mfa_test = marker_getter("two_factor") or marker_getter("unified_signin")
     if mfa_test is not None:
@@ -486,7 +496,27 @@ def mongoengine_setup(app, tmpdir, realmongodburl):
         name = StringField(max_length=64)
         user = ReferenceField("User")
 
-        meta = {"db_alias": db_name}
+        meta = {
+            "db_alias": db_name,
+            "indexes": [
+                "refresh_family",
+            ],
+        }
+
+    class FsSessionTracker(Document, SessionTrackerMixin):
+        """Session Token Tracker"""
+
+        fs_uniquifier = StringField(max_length=64, required=True)
+        session_id = StringField(max_length=64, required=True)
+        expires_at = DateTimeField(required=True)
+        prev_session_id = StringField(max_length=64, required=False)
+        prev_expires_at = DateTimeField(required=False)
+        user = ReferenceField("User")
+
+        meta = {
+            "db_alias": db_name,
+            "indexes": ["session_id", "prev_session_id"],
+        }
 
     class User(Document, UserMixin):
         email = StringField(unique=True, max_length=255)
@@ -517,13 +547,22 @@ def mongoengine_setup(app, tmpdir, realmongodburl):
         refresh_trackers = ListField(
             ReferenceField(FsRefreshTracker, reverse_delete_rule=PULL), default=[]
         )
-        meta = {"db_alias": db_name}
+        session_trackers = ListField(
+            ReferenceField(FsSessionTracker, reverse_delete_rule=PULL), default=[]
+        )
+        meta = {
+            "db_alias": db_name,
+            "indexes": [
+                "fs_uniquifier",
+            ],
+        }
 
         def get_security_payload(self):
             return {"email": str(self.email)}
 
     User.register_delete_rule(WebAuthn, "user", CASCADE)
     User.register_delete_rule(FsRefreshTracker, "user", CASCADE)
+    User.register_delete_rule(FsSessionTracker, "user", CASCADE)
 
     def tear_down():
         with app.app_context():
@@ -531,11 +570,14 @@ def mongoengine_setup(app, tmpdir, realmongodburl):
             Role.drop_collection()
             WebAuthn.drop_collection()
             FsRefreshTracker.drop_collection()
+            FsSessionTracker.drop_collection()
             db.drop_database(db_name)
             disconnect_all()
 
     return (
-        MongoEngineUserDatastore(db, User, Role, WebAuthn, FsRefreshTracker),
+        MongoEngineUserDatastore(
+            db, User, Role, WebAuthn, FsRefreshTracker, FsSessionTracker
+        ),
         tear_down,
     )
 
@@ -551,7 +593,7 @@ def sqlalchemy_setup(app, tmpdir, realdburl):
     pytest.importorskip("flask_sqlalchemy")
     from flask_sqlalchemy import SQLAlchemy
     from sqlalchemy import Column, Integer
-    from flask_security.models import fsqla_v4 as fsqla
+    from flask_security.models import fsqla_v5 as fsqla
 
     if realdburl:
         db_url, db_info = _setup_realdb(realdburl)
@@ -575,6 +617,13 @@ def sqlalchemy_setup(app, tmpdir, realdburl):
         pass
 
     class FsRefreshTracker(db.Model, fsqla.FsRefreshTrackerMixin):
+        pass
+
+    class FsSessionTracker(
+        db.Model,
+        app.config.get("TESTING_SESSION_MIXIN", Nomixin),
+        fsqla.FsSessionTrackerMixin,
+    ):
         pass
 
     class User(
@@ -615,7 +664,9 @@ def sqlalchemy_setup(app, tmpdir, realdburl):
                 _teardown_sqlite_local(db_info)
 
     return (
-        SQLAlchemyUserDatastore(db, User, Role, WebAuthn, FsRefreshTracker),
+        SQLAlchemyUserDatastore(
+            db, User, Role, WebAuthn, FsRefreshTracker, FsSessionTracker
+        ),
         tear_down,
     )
 
@@ -659,18 +710,25 @@ def fsqlalite_min_datastore(app, tmpdir, realdburl):
         usermixin=FsMinUserMixin,
         use_webauthn=False,
         use_fs_tracker=False,
+        use_session_tracker=False,
     )
     yield ds
     td()
 
 
 def fsqlalite_setup(
-    app, tmpdir, realdburl, usermixin=None, use_webauthn=True, use_fs_tracker=True
+    app,
+    tmpdir,
+    realdburl,
+    usermixin=None,
+    use_webauthn=True,
+    use_fs_tracker=True,
+    use_session_tracker=True,
 ):
     pytest.importorskip("flask_sqlalchemy_lite")
     from flask_sqlalchemy_lite import SQLAlchemy
     from sqlalchemy.orm import DeclarativeBase, mapped_column
-    from flask_security.models import sqla_v2 as sqla
+    from flask_security.models import sqla_v3 as sqla
 
     if not usermixin:
         usermixin = sqla.FsUserMixin
@@ -678,7 +736,7 @@ def fsqlalite_setup(
         db_url, db_info = _setup_realdb(realdburl)
     else:
         db_url, db_info = _setup_sqlite_local(app, tmpdir)
-    engine_options = app.config.get("SQLALCHEMY_ENGINE_OPTIONS", {})
+    engine_options = copy.deepcopy(app.config.get("SQLALCHEMY_ENGINE_OPTIONS", {}))
     engine_options.setdefault("pool_pre_ping", True)
     engine_options.setdefault("url", db_url)
     app.config |= {
@@ -705,6 +763,11 @@ def fsqlalite_setup(
 
         class FsRefreshTracker(Model, sqla.FsRefreshTrackerMixin):
             __tablename__ = "fs_refresh_tracker"
+
+    if use_session_tracker:
+
+        class FsSessionTracker(Model, sqla.FsSessionTrackerMixin):
+            __tablename__ = "fs_session_tracker"
 
     class User(Model, usermixin, app.config.get("TESTING_USER_MIXIN", Nomixin)):
         __tablename__ = "user"
@@ -737,6 +800,7 @@ def fsqlalite_setup(
             Role,
             WebAuthn if use_webauthn else None,
             FsRefreshTracker if use_fs_tracker else None,
+            FsSessionTracker if use_session_tracker else None,
         ),
         tear_down,
     )
@@ -769,7 +833,7 @@ def sqlalchemy_session_setup(app, tmpdir, realdburl, **engine_kwargs):
         Integer,
         ForeignKey,
     )
-    from flask_security.models import sqla_v2 as sqla
+    from flask_security.models import sqla_v3 as sqla
 
     if realdburl:
         db_url, db_info = _setup_realdb(realdburl)
@@ -808,6 +872,13 @@ def sqlalchemy_session_setup(app, tmpdir, realdburl, **engine_kwargs):
         def user_id(self) -> Mapped[int]:
             return mapped_column(ForeignKey("user.myuserid", ondelete="CASCADE"))
 
+    class FsSessionTracker(Base, sqla.FsSessionTrackerMixin):
+        __tablename__ = "fs_session_tracker"
+
+        @declared_attr
+        def user_id(self) -> Mapped[int]:
+            return mapped_column(ForeignKey("user.myuserid", ondelete="CASCADE"))
+
     class RolesUsers(Base):
         __tablename__ = "roles_users"
         id = Column(Integer(), primary_key=True)
@@ -826,6 +897,10 @@ def sqlalchemy_session_setup(app, tmpdir, realdburl, **engine_kwargs):
         security_number: Mapped[t.Optional[int]] = mapped_column(  # type: ignore
             unique=True
         )
+
+        @classmethod
+        def get_pk_name(cls) -> str:
+            return "myuserid"
 
         def get_security_payload(self):
             # Make sure we still properly hook up to flask's JSON extension
@@ -846,7 +921,7 @@ def sqlalchemy_session_setup(app, tmpdir, realdburl, **engine_kwargs):
 
     return (
         SQLAlchemySessionUserDatastore(
-            db_session, User, Role, WebAuthn, FsRefreshTracker
+            db_session, User, Role, WebAuthn, FsRefreshTracker, FsSessionTracker
         ),
         tear_down,
     )
@@ -902,6 +977,12 @@ def peewee_setup(app, tmpdir, realdburl):
     app.config["DATABASE"] = db_config
 
     db = FlaskDB(app)
+    """
+    import logging
+    logger = logging.getLogger("peewee")
+    logger.addHandler(logging.StreamHandler())
+    logger.setLevel(logging.DEBUG)
+    """
 
     class AsaList(Field):
         field_type = "text"
@@ -975,6 +1056,16 @@ def peewee_setup(app, tmpdir, realdburl):
         name = TextField(null=False)
         user = ForeignKeyField(User, backref="refresh_trackers")
 
+    class FsSessionTracker(SessionTrackerMixin, db.Model):
+        """Session Token Tracker"""
+
+        fs_uniquifier = TextField(null=False)
+        session_id = TextField(unique=True, null=False)
+        expires_at = DateTimeField(null=False)
+        prev_session_id = TextField(unique=True, null=True)
+        prev_expires_at = DateTimeField(null=True)
+        user = ForeignKeyField(User, backref="session_trackers")
+
     class UserRoles(db.Model):
         """Peewee does not have built-in many-to-many support, so we have to
         create this mapping class to link users to roles."""
@@ -988,7 +1079,14 @@ def peewee_setup(app, tmpdir, realdburl):
             return self.role.get_permissions()
 
     with app.app_context():
-        for Model in (Role, User, UserRoles, WebAuthn, FsRefreshTracker):
+        for Model in (
+            Role,
+            User,
+            UserRoles,
+            WebAuthn,
+            FsRefreshTracker,
+            FsSessionTracker,
+        ):
             Model.drop_table()
             Model.create_table()
 
@@ -1002,7 +1100,9 @@ def peewee_setup(app, tmpdir, realdburl):
             os.remove(path)
 
     return (
-        PeeweeUserDatastore(db, User, Role, UserRoles, WebAuthn, FsRefreshTracker),
+        PeeweeUserDatastore(
+            db, User, Role, UserRoles, WebAuthn, FsRefreshTracker, FsSessionTracker
+        ),
         tear_down,
     )
 
