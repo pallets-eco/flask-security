@@ -75,6 +75,7 @@ from .forms import (
 from .passwordless import login_token_status, send_login_instructions
 from .proxies import _security, _datastore
 from .quart_compat import get_quart_status
+from .session import session_regenerate
 from .signals import tf_profile_changed
 from .tokens import refresh
 from .unified_signin import (
@@ -106,6 +107,7 @@ from .twofactor import (
     tf_disable,
 )
 from .utils import (
+    DatastoreConflict,
     base_render_json,
     check_and_update_authn_fresh,
     check_and_get_token_status,
@@ -121,6 +123,7 @@ from .utils import (
     get_request_attr,
     get_url,
     _handle_already_auth,
+    handle_http_exception,
     hash_password,
     is_user_authenticated,
     localize_callback,
@@ -257,6 +260,8 @@ def verify() -> ResponseReturnValue:
 
         # verified - so set freshness time.
         session["fs_paa"] = time.time()
+        # regenerate session id
+        session_regenerate(current_user)
 
         if _security._want_json(request):
             return base_render_json(
@@ -340,7 +345,8 @@ def logout() -> ResponseReturnValue:
                     logout_form=form,
                     **_ctx("logout"),
                 )
-        logout_user()
+        if logout_user():
+            after_this_request(_view_commit)
 
     # No body is required - so if a POST and json - return OK
     if request.method == "POST" and _security._want_json(request):
@@ -558,7 +564,8 @@ def confirm_email(token: str) -> ResponseReturnValue:
     # ? The only case where user is logged in already would be if
     # LOGIN_WITHOUT_CONFIRMATION
     if user != current_user:
-        logout_user()
+        if logout_user():
+            after_this_request(_view_commit)
         if cv("AUTO_LOGIN_AFTER_CONFIRM"):
             # N.B. this is a (small) security risk if email went to wrong place.
             # and you have the LOGIN_WITHOUT_CONFIRMATION flag since in that case
@@ -1102,7 +1109,8 @@ def two_factor_token_validation() -> ResponseReturnValue:
         if tf_state != "validating_profile" or not all([pm, totp_secret]):
             tf_clean_session()
             # logout since this seems like attack-ish/logic error
-            logout_user()
+            if logout_user():
+                after_this_request(_view_commit)
             return tf_illegal_state(form, cv("TWO_FACTOR_ERROR_VIEW"))
         form.user = current_user
         form.is_setup = True
@@ -1497,4 +1505,6 @@ def _create_blueprint(app, state, import_name):
             methods=["POST"],
             endpoint="refresh_token",
         )(refresh)
+
+    bp.register_error_handler(DatastoreConflict, handle_http_exception)
     return bp

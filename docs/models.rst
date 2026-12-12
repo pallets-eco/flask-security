@@ -13,18 +13,18 @@ depending on the functionality your app requires. Aside from this, you're free
 to add any additional fields to your model(s) if you want.
 
 .. note::
-    The User, Role, WebAuthn, and RefreshTracker models MUST subclass their respective mixin (along
+    The User, Role, WebAuthn, FsRefreshTracker, and FsSessionTracker models MUST subclass their respective mixin (along
     with any other mixin the datastore requires). The pre-packaged models described
     below do this for you.
 
     .. code-block:: python
 
-        from flask_security import UserMixin, RoleMixin, WebAuthMixin, RefreshTrackerMixin
+        from flask_security import UserMixin, RoleMixin, WebAuthMixin, RefreshTrackerMixin, SessionTrackerMixin
 
         class User(<db specific base>, UserMixin):
             ... define columns here
 
-        ... same for Role and WebAuthn
+        ... same for Role, WebAuthn, FsRefreshTracker, FsSessionTracker
 
 Packaged Models
 ----------------
@@ -45,7 +45,7 @@ using 'raw' sqlalchemy or Flask-SQLAlchemy-Lite.
 
 .. note::
     Using these models, you can override the tables names (and provide them to .set_db_info()
-    however your model class names MUST be `User`, `Role`, `WebAuthn`, and `RefreshTracker`.
+    however your model class names MUST be `User`, `Role`, `WebAuthn`, `FsRefreshTracker`, and `FsSessionTracker`.
 
 Flask-SQLAlchemy
 ^^^^^^^^^^^^^^^^
@@ -388,6 +388,86 @@ The User record needs to have a list of refresh trackers.
     as part of the User model. Note that the default Peewee datastore implementation
     calls ``delete_instance(recursive=True)`` which correctly deals with ensuring
     that FsRefreshTracker records get deleted if a User is deleted.
+
+.. _session_tracker_model:
+
+Session Protection
+^^^^^^^^^^^^^^^^^^^
+Flask Security supports session protection by enabling
+:py:data:`SECURITY_SESSION_PROTECTION`. Internal to Flask-Security, sessions
+are tracked using a ``session_tracker`` table. This requires an additional table as well as
+references from the User model. Users can have many active sessions.
+
+.. important::
+    It is important that you maintain data consistency when deleting session_tracker
+    records or users.
+
+The `FsSessionTracker` model requires the following fields:
+
+* ``id`` (primary key)
+* ``fs_uniquifier`` (string 64 bytes, non-nullable)
+* ``session_id`` (string, 64 bytes, indexed, non-nullable, unique)
+* ``expires_at`` (datetime, non-nullable)
+* ``prev_session_id`` (string, 64 bytes, indexed, nullable, unique)
+* ``prev_expires_at`` (datetime, nullable)
+
+The User record needs to have a list of session trackers.
+
+**For SQLAlchemy**:
+
+    - Add the following to the FsSessionTracker model (assuming your primary key is named ``id``):
+
+        .. code-block:: python
+
+            @declared_attr
+            def user_id(cls) -> Mapped[int]:
+                return mapped_column(
+                    ForeignKey("user.id", ondelete="CASCADE")
+                )
+
+    - Add the following to the User model:
+
+        .. code-block:: python
+
+            @declared_attr
+            def session_trackers(cls):
+                return relationship(
+                    "FsSessionTracker", cascade="all, delete, delete-orphan"
+                )
+
+**For mongoengine**:
+
+    - Add the following to the FsRefreshTracker model:
+
+        .. code-block:: python
+
+            user = ReferenceField("User")
+
+    - Add the following to the User model:
+
+        .. code-block:: python
+
+            session_trackers = ListField(ReferenceField(FsSessionTracker, reverse_delete_rule=PULL), default=[])
+
+    - To make sure all FsRefreshTracker objects are deleted if the User is deleted:
+
+        .. code-block:: python
+
+            User.register_delete_rule(FsSessionTracker, "user", CASCADE)
+
+**For peewee**:
+
+    Add the following to the FsRefreshTracker model:
+
+        .. code-block:: python
+
+            user = ForeignKeyField(User, backref="session_trackers")
+
+    This will add a column called ``user_id`` that references the User model's
+    ``id`` primary key field. It will also create a virtual column ``session_trackers``
+    as part of the User model. Note that the default Peewee datastore implementation
+    calls ``delete_instance(recursive=True)`` which correctly deals with ensuring
+    that FsSessionTracker records get deleted if a User is deleted.
 
 
 Recovery Codes

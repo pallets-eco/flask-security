@@ -49,6 +49,7 @@ class FsModels:
     role_table_name = "role"
     webauthn_table_name = "webauthn"
     refresh_table_name = "fs_refresh"
+    session_table_name = "fs_session"
 
     @classmethod
     def set_db_info(
@@ -59,6 +60,7 @@ class FsModels:
         role_table_name="role",
         webauthn_table_name="webauthn",
         refresh_table_name="fs_refresh",
+        session_table_name="fs_session",
     ):
         """Initialize Model.
         This MUST be called PRIOR to declaring your User/Role/WebAuthn model in order
@@ -74,6 +76,7 @@ class FsModels:
         cls.role_table_name = role_table_name
         cls.webauthn_table_name = webauthn_table_name
         cls.refresh_table_name = refresh_table_name
+        cls.session_table_name = session_table_name
         cls.roles_users = Table(
             "roles_users",
             cls.base_model.metadata,

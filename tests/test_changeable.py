@@ -9,21 +9,31 @@ Changeable tests
 """
 
 import base64
+from datetime import timedelta
 
 import pytest
 from flask import Flask
 import markupsafe
 
-from flask_security import PasswordUtil, UserMixin, password_changed, user_authenticated
+from flask_security import (
+    PasswordUtil,
+    Security,
+    UserMixin,
+    password_changed,
+    user_authenticated,
+)
 from flask_security.forms import _default_field_labels
 from flask_security.utils import localize_callback
+from tests.conftest import sp_param
 from tests.test_utils import (
     authenticate,
     check_location,
+    check_signals,
     get_form_input_value,
     get_session,
     hash_password,
     init_app_with_options,
+    is_authenticated,
     json_authenticate,
     logout,
 )
@@ -160,10 +170,60 @@ def test_changeable_flag(app, clients, get_message, outbox):
     ]
 
 
-def test_change_invalidates_session(app, client):
+@pytest.mark.registerable()
+def test_change_invalidates_session_min(
+    app, fsqlalite_min_datastore, get_message, signals
+):
     # Make sure that if we change our password - prior sessions are invalidated.
-
     # changing password effectively re-logs in user - verify the signal
+    # Test that minimal User/configuration works.
+    app.security = Security(
+        app,
+        datastore=fsqlalite_min_datastore,
+    )
+    client = app.test_client()
+
+    data = dict(
+        email="matt@lp.com",
+        password="battery staple",
+        password_confirm="battery staple",
+    )
+    response = client.post("/register", data=data, follow_redirects=True)
+
+    with client.session_transaction() as sess:
+        cur_user_id = sess.get("_user_id", sess.get("user_id"))
+
+    response = client.post(
+        "/change",
+        data={
+            "password": "battery staple",
+            "new_password": "new strong password",
+            "new_password_confirm": "new strong password",
+        },
+        follow_redirects=True,
+    )
+
+    esignals = ["user_registered", "password_changed"]
+    check_signals(signals, esignals)
+
+    # Should have received a new session cookie - so should still be logged in
+    assert is_authenticated(client, get_message)
+
+    # Now use old session - shouldn't work.
+    with client.session_transaction() as oldsess:
+        oldsess["_user_id"] = cur_user_id
+        oldsess["user_id"] = cur_user_id
+
+    # try to access protected endpoint - shouldn't work
+    response = client.get("/profile")
+    assert response.status_code in [302, 303]
+    assert response.location == "/login?next=/profile"
+
+
+@pytest.mark.parametrize("app", sp_param, indirect=True)
+@pytest.mark.settings(session_grace_age=timedelta(seconds=0))
+def test_change_invalidates_session_sp(app, client, signals):
+    # Make sure that if we change our password - prior sessions are invalidated.
     auths = []
 
     @user_authenticated.connect_via(app)
@@ -175,6 +235,7 @@ def test_change_invalidates_session(app, client):
     response = client.post("/login", data=data)
     sess = get_session(response)
     cur_user_id = sess.get("_user_id", sess.get("user_id"))
+    cur_sid = sess.get("_sid", None)
 
     response = client.post(
         "/change",
@@ -189,6 +250,11 @@ def test_change_invalidates_session(app, client):
     assert auths[1][0] == "matt@lp.com"
     assert "change" in auths[1][1]
 
+    esignals = ["password_changed"]
+    if cur_sid:
+        esignals.extend(["session_tracker_created", "session_regenerated"])
+    check_signals(signals, esignals)
+
     # Should have received a new session cookie - so should still be logged in
     response = client.get("/profile", follow_redirects=True)
     assert b"Profile Page" in response.data
@@ -197,6 +263,8 @@ def test_change_invalidates_session(app, client):
     with client.session_transaction() as oldsess:
         oldsess["_user_id"] = cur_user_id
         oldsess["user_id"] = cur_user_id
+        if cur_sid:
+            oldsess["_sid"] = cur_sid
 
     # try to access protected endpoint - shouldn't work
     response = client.get("/profile")

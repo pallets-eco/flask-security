@@ -183,13 +183,33 @@ using the :py:data:`SECURITY_FRESHNESS` and :py:data:`SECURITY_FRESHNESS_GRACE_P
     :py:data:`SECURITY_FRESHNESS_ALLOW_AUTH_TOKEN` to ``False``.
     You can disable freshness by setting ``SECURITY_FRESHNESS`` to ``timedelta(minutes=-1)``
 
+
+.. _session_topic:
+
+Session Protection
+~~~~~~~~~~~~~~~~~~
+For many (most?) web applications, the result of authenticating is a session cookie.
+This cookie represents all the authorities the user has. For usability, many applications
+allow this cookie to have a long lifetime (often until the user closes the browser window).
+Thus, if an attacker can gain access to the session contents - they can perform any
+operation the user can. For a good description and mitigations please read:
+`OWASP CheatSheet <https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html>`_
+
+Flask-Security's :py:data:`SECURITY_SESSION_PROTECTION` feature provides many of the mitigations
+recommended by OWASP (but not all - such as idle timeout).
+
+A user's sessions are tracked in the database, and ALL sessions have an expiration time
+(regardless/independent of the session cookie expiration time). Any endpoint protected
+with the @auth_required() decorator, will use the session id in the cookie to look up
+the session tracker database record.
+
 .. _redirect_topic:
 
 Open Redirect Exposure
 ~~~~~~~~~~~~~~~~~~~~~~~
 Flask-Security, accepts a ``next=xx`` parameter (either
 as a query param OR in the POSTed form) which it will use when completing an operation
-which results in a redirection. If a malicious user/
+which results in a redirect. If a malicious user/
 application can inject an arbitrary ``next`` parameter which redirects to an external
 location, this results in a security vulnerability called an `open redirect`.
 The following endpoints accept a ``next`` parameter:

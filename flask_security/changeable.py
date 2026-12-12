@@ -52,7 +52,9 @@ def change_user_password(
         user.password = hash_password(password)
     else:
         user.password = None
-    # Change uniquifier - this will cause ALL sessions to be invalidated.
+    # Change uniquifier - this will cause ALL session cookies to be invalid
+    # and session_trackers won't match the stored fs_uniquifier so also will
+    # fail validation.
     _datastore.set_uniquifier(user)
     _datastore.put(user)
 

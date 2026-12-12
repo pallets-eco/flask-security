@@ -44,6 +44,7 @@ class FsModels:
     role_table_name = "role"
     webauthn_table_name = "webauthn"
     refresh_table_name = "fs_refresh"
+    session_table_name = "fs_session"
 
     @classmethod
     def set_db_info(
@@ -53,6 +54,7 @@ class FsModels:
         role_table_name="role",
         webauthn_table_name="webauthn",
         refresh_table_name="fs_refresh",
+        session_table_name="fs_session",
     ):
         """Initialize Model.
         This needs to be called after the DB object has been created
@@ -68,6 +70,7 @@ class FsModels:
         cls.role_table_name = role_table_name
         cls.webauthn_table_name = webauthn_table_name
         cls.refresh_table_name = refresh_table_name
+        cls.session_table_name = session_table_name
         cls.roles_users = appdb.Table(
             "roles_users",
             Column("user_id", Integer(), ForeignKey(f"{cls.user_table_name}.id")),

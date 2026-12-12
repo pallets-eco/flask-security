@@ -18,6 +18,8 @@ integrates with the session as well to provide out of the box CSRF support.
 Flask-Security extends that to support configurations that would require CSRF for requests that are
 authenticated via session cookies, but not for requests authenticated using tokens.
 
+Flask-Security also provides an OWASP inspired session protection feature: :py:data:`SECURITY_SESSION_PROTECTION`.
+
 
 Role/Identity Based Access
 --------------------------

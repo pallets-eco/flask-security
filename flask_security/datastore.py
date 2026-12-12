@@ -11,14 +11,23 @@ This module contains an user datastore classes.
 
 from __future__ import annotations
 
+import secrets
 from datetime import datetime
 import json
 import typing as t
 import uuid
 from copy import copy
 
-from .model_mixins import UserMixin, RoleMixin, WebAuthnMixin, RefreshTrackerMixin
-from .utils import _config_value as cv
+from .session import hash_session_id
+
+from .model_mixins import (
+    UserMixin,
+    RoleMixin,
+    WebAuthnMixin,
+    RefreshTrackerMixin,
+    SessionTrackerMixin,
+)
+from .utils import DatastoreConflict, _config_value as cv
 
 if t.TYPE_CHECKING:  # pragma: no cover
     import flask_sqlalchemy
@@ -41,7 +50,7 @@ class Datastore:
         raise NotImplementedError
 
     def reload(self, model):
-        # Some ORMs (mongoengine, sqlalchemy) don't update in-memory objects if
+        # Some ORMs (mongoengine, sqlalchemy, peewee) don't update in-memory objects if
         # referenced fields are deleted/modified. Code must reload() explicitly.
         pass
 
@@ -122,6 +131,13 @@ class PeeweeDatastore(Datastore):
     def delete(self, model):
         model.delete_instance(recursive=True)
 
+    def reload(self, model):
+        if isinstance(model, UserMixin):
+            pkid = getattr(model, model.get_pk_name())
+        else:
+            pkid = model.get_id()
+        return type(model).get_by_id(pkid)
+
 
 class UserDatastore:
     """Abstracted user datastore.
@@ -130,6 +146,7 @@ class UserDatastore:
     :param role_model: A role model class definition
     :param webauthn_model: A model used to store webauthn registrations
     :param refresh_tracker_model: A model used to track refresh tokens
+    :param session_tracker_model: A model used to track sessions
 
     .. important::
         For mutating operations, the user/role will be added to the
@@ -149,11 +166,13 @@ class UserDatastore:
         role_model: t.Type[RoleMixin],
         webauthn_model: t.Type[WebAuthnMixin] | None = None,
         refresh_tracker_model: t.Type[RefreshTrackerMixin] | None = None,
+        session_tracker_model: t.Type[SessionTrackerMixin] | None = None,
     ):
         self.user_model = user_model
         self.role_model = role_model
         self.webauthn_model = webauthn_model
         self.refresh_tracker_model = refresh_tracker_model
+        self.session_tracker_model = session_tracker_model
 
     if t.TYPE_CHECKING:  # pragma: no cover
         # These are available from a DataStore implementation
@@ -453,14 +472,15 @@ class UserDatastore:
         Use this method to reset user authentication methods in the case of compromise.
         This will:
 
-            * reset fs_uniquifier - which causes session cookie, remember cookie, auth
-              tokens to be unusable
+            * reset fs_uniquifier - which causes session cookie, session_trackers,
+              remember cookie, auth tokens to be unusable.
             * reset fs_token_uniquifier (if present) - cause auth tokens to be unusable
             * remove all unified signin TOTP secrets so those can't be used
             * remove all two-factor secrets so those can't be used
             * remove all registered webauthn credentials
             * remove all one-time recovery codes
             * revoke all refresh tokens/trackers
+            * delete all session trackers
             * will NOT affect password
 
         Note that if using unified sign in and allow 'email' as a way to receive a code;
@@ -492,6 +512,8 @@ class UserDatastore:
             self.mf_set_recovery_codes(user, None)
         if hasattr(user, "refresh_trackers"):
             self.refresh_tracker_reset(user)
+        if hasattr(user, "session_trackers"):
+            self.session_tracker_reset(user)
 
     def tf_set(
         self,
@@ -798,6 +820,100 @@ class UserDatastore:
         for rt in user.refresh_trackers:
             self.revoke_refresh_tracker(rt)
 
+    def create_session_tracker(
+        self,
+        user: UserMixin,
+        expires_at: datetime,
+        **kwargs: t.Any,
+    ) -> tuple[SessionTrackerMixin, str]:
+        """Create a new session tracker and append to list of sessions for user
+        kwargs are sent to ORM. The session_id hash is stored in the DB as a defense
+        against an exposed DB.
+        Returns the tracker AND the session ID (tracker has a hashed version)
+
+        .. versionadded:: 5.10.0
+        """
+
+        assert self.session_tracker_model
+
+        session_id = secrets.token_urlsafe()
+        session_tracker = self.session_tracker_model(
+            fs_uniquifier=user.fs_uniquifier,
+            session_id=hash_session_id(session_id),
+            expires_at=expires_at,
+            prev_session_id=None,
+            prev_expires_at=None,
+            **kwargs,
+        )
+        user.session_trackers.append(session_tracker)
+        self.put(session_tracker)
+        self.put(user)
+        return session_tracker, session_id
+
+    def find_session_tracker(
+        self, sid: str, load_user: bool = True, find_prev: bool = False
+    ) -> tuple[SessionTrackerMixin | None, UserMixin | None]:
+        """Find a session by its session ID.
+        If load_user is True, perform a single query that returns the User as well.
+
+        .. versionadded:: 5.10.0
+        """
+        raise NotImplementedError  # pragma: no cover
+
+    def delete_session_tracker(
+        self, user: UserMixin, sess_tracker: SessionTrackerMixin
+    ) -> None:
+        """Delete a session tracker.
+
+        .. versionadded:: 5.10.0
+        """
+        self.delete(sess_tracker)
+
+    def cleanup_session_trackers(self, user: UserMixin) -> None:
+        """Remove expired/invalid session trackers for a user
+
+        .. versionadded:: 5.10.0
+        """
+        for st in user.session_trackers:
+            if st.check_session(user):
+                self.delete(st)
+        self.put(user)
+        self.reload(user)
+
+    def session_tracker_reset(self, user: UserMixin) -> None:
+        """Delete all session trackers.
+
+        .. versionadded:: 5.10.0
+        """
+        for st in user.session_trackers:
+            self.delete(st)
+        self.put(user)
+        self.reload(user)
+
+    def session_regenerate(
+        self,
+        user: UserMixin,
+        session_tracker: SessionTrackerMixin,
+        prev_session_id: str | None = None,
+        prev_expires_at: datetime | None = None,
+    ) -> str | None:
+        """Given an existing session_tracker -
+        generate a new session ID, and update atomically. It is possible but unlikely
+        that there are 2 requests racing - if we 'lose' we just return None and the
+        request won't set a new session ID. That should be OK since the existing
+        cookie that came with the request will still work for a short period due to
+        matching on prev_session_id.
+        Depending on DB and isolation level we can also get an exception due to
+        concurrent update of the user record. There isn't much we can do here - so
+        this can raise werkzeug.exceptions.Conflict.
+
+        This method also updates fs_uniquifier in the session_tracker - since it might
+        have changed (e.g. change password)
+
+        .. versionadded:: 5.10.0
+        """
+        raise NotImplementedError  # pragma: no cover
+
 
 class SQLAlchemyUserDatastore(SQLAlchemyDatastore, UserDatastore):
     """A UserDatastore implementation that assumes the
@@ -810,7 +926,10 @@ class SQLAlchemyUserDatastore(SQLAlchemyDatastore, UserDatastore):
     :param role_model: See :ref:`Models <models_topic>`.
     :param webauthn_model: See :ref:`Models <models_topic>`.
     :param refresh_tracker_model: See :ref:`Models <models_topic>`.
+    :param session_tracker_model: See :ref:`Models <models_topic>`.
     """
+
+    from sqlalchemy.exc import OperationalError
 
     def __init__(
         self,
@@ -819,10 +938,16 @@ class SQLAlchemyUserDatastore(SQLAlchemyDatastore, UserDatastore):
         role_model: t.Type[RoleMixin],
         webauthn_model: t.Type[WebAuthnMixin] | None = None,
         refresh_tracker_model: t.Type[RefreshTrackerMixin] | None = None,
+        session_tracker_model: t.Type[SessionTrackerMixin] | None = None,
     ):
         SQLAlchemyDatastore.__init__(self, db)
         UserDatastore.__init__(
-            self, user_model, role_model, webauthn_model, refresh_tracker_model
+            self,
+            user_model,
+            role_model,
+            webauthn_model,
+            refresh_tracker_model,
+            session_tracker_model,
         )
 
     def find_user(
@@ -942,6 +1067,27 @@ class SQLAlchemyUserDatastore(SQLAlchemyDatastore, UserDatastore):
             select(rtm).where(rtm.refresh_family == refresh_family)  # type: ignore
         )
 
+    @staticmethod
+    def _is_conflict(exc: OperationalError) -> bool:
+        # psycopg3 (sqlstate), psycopg2 (pgcode)
+        # pymysql/mariadb - sqlstate (HY000) and
+        #  e.orig.args[0] == 1020 (serialization failure) 1213 (deadlock)
+        if not exc.orig:  # pragma: no cover
+            return False
+        mysql_cas = False
+        if getattr(exc.orig, "sqlstate", None) in ["HY000"]:
+            if hasattr(exc.orig, "args") and len(exc.orig.args) > 0:
+                mysql_cas = exc.orig.args[0] in [1020, 1213]
+        postgres_cas = False
+        if getattr(exc.orig, "sqlstate", getattr(exc.orig, "pgcode", None)) in [
+            "40001",
+            "40P01",
+        ]:
+            postgres_cas = True
+        if not mysql_cas and not postgres_cas:
+            return False
+        return True
+
     def exchange_refresh_tracker(
         self, refresh_tracker: RefreshTrackerMixin
     ) -> tuple[bool, RefreshTrackerMixin | None]:
@@ -1017,6 +1163,104 @@ class SQLAlchemyUserDatastore(SQLAlchemyDatastore, UserDatastore):
             self.commit()
             return False, upd_tracker
 
+    def delete_session_tracker(
+        self, user: UserMixin, sess_tracker: SessionTrackerMixin
+    ) -> None:
+        # in-memory user model will have sess_tracker removed AND with delete-orphan
+        # will have webauthn row deleted once committed.
+        user.session_trackers.remove(sess_tracker)
+        self.put(user)
+
+    def find_session_tracker(
+        self, sid: str, load_user: bool = True, find_prev: bool = False
+    ) -> tuple[SessionTrackerMixin | None, UserMixin | None]:
+        from sqlalchemy import select
+
+        assert self.session_tracker_model
+        if not sid:  # pragma: no cover
+            return None, None
+
+        sid_column = (
+            self.session_tracker_model.prev_session_id
+            if find_prev
+            else self.session_tracker_model.session_id
+        )
+
+        if load_user:
+            pk_name = self.user_model.get_pk_name()
+            stmt = (
+                select(self.session_tracker_model, self.user_model)
+                .join(
+                    self.user_model,
+                    self.session_tracker_model.user_id
+                    == getattr(self.user_model, pk_name),
+                )
+                .where(sid_column == hash_session_id(sid))  # type: ignore
+            )
+            if row := self.db.session.execute(stmt).first():  # None if no match
+                return row
+        else:
+            stmt = select(self.session_tracker_model).where(
+                sid_column == hash_session_id(sid)  # type: ignore
+            )
+            if row := self.db.session.execute(stmt).first():
+                return row[0], None
+
+        return None, None
+
+    def session_regenerate(
+        self,
+        user: UserMixin,
+        session_tracker: SessionTrackerMixin,
+        prev_session_id: str | None = None,
+        prev_expires_at: datetime | None = None,
+    ) -> str | None:
+        from sqlalchemy import update
+        from sqlalchemy.exc import OperationalError
+
+        assert self.session_tracker_model
+        stm = self.session_tracker_model
+
+        session = self.db.session
+        new_session_id = secrets.token_urlsafe()
+        # Note that prev_session_id should already have been hashed since it usually
+        # is just the current session id.
+        stmt = (
+            update(stm)
+            .where(
+                stm.session_id == session_tracker.session_id,  # type: ignore[arg-type]
+            )
+            .values(
+                session_id=hash_session_id(new_session_id),
+                prev_session_id=prev_session_id if prev_session_id else None,
+                prev_expires_at=prev_expires_at,
+                fs_uniquifier=user.fs_uniquifier,
+            )
+        )
+
+        # This update can fail due to concurrent update operations and DB isolation
+        # level of READ REPEATABLE/SERIALIZABLE. In some cases this will poison the
+        # transaction so we have no choice but to roll back the ENTIRE operation and
+        # return an error to the client
+        try:
+            session.flush()
+            res = session.execute(
+                stmt.execution_options(
+                    synchronize_session=False, populate_existing=True
+                )
+            )
+            if res.rowcount == 1:
+                session.expire(session_tracker)
+                return new_session_id
+        except OperationalError as e:
+            session.rollback()
+            if self._is_conflict(e):
+                raise DatastoreConflict
+            # Some other DBAPI error
+            raise
+
+        return None
+
 
 class SQLAlchemySessionUserDatastore(SQLAlchemyUserDatastore, SQLAlchemyDatastore):
     """A UserDatastore implementation that directly uses
@@ -1028,6 +1272,7 @@ class SQLAlchemySessionUserDatastore(SQLAlchemyUserDatastore, SQLAlchemyDatastor
     :param role_model: See :ref:`Models <models_topic>`.
     :param webauthn_model: See :ref:`Models <models_topic>`.
     :param refresh_tracker_model: See :ref:`Models <models_topic>`.
+    :param session_tracker_model: See :ref:`Models <models_topic>`.
     """
 
     def __init__(
@@ -1037,6 +1282,7 @@ class SQLAlchemySessionUserDatastore(SQLAlchemyUserDatastore, SQLAlchemyDatastor
         role_model: t.Type[RoleMixin],
         webauthn_model: t.Type[WebAuthnMixin] | None = None,
         refresh_tracker_model: t.Type[RefreshTrackerMixin] | None = None,
+        session_tracker_model: t.Type[SessionTrackerMixin] | None = None,
     ):
         class PretendFlaskSQLAlchemyDb:
             """This is a pretend db object, so we can just pass in a session."""
@@ -1051,6 +1297,7 @@ class SQLAlchemySessionUserDatastore(SQLAlchemyUserDatastore, SQLAlchemyDatastor
             role_model,
             webauthn_model,
             refresh_tracker_model,
+            session_tracker_model,
         )
 
 
@@ -1064,6 +1311,7 @@ class FSQLALiteUserDatastore(SQLAlchemyUserDatastore, UserDatastore):
     :param role_model: See :ref:`Models <models_topic>`.
     :param webauthn_model: See :ref:`Models <models_topic>`.
     :param refresh_tracker_model: See :ref:`Models <models_topic>`.
+    :param session_tracker_model: See :ref:`Models <models_topic>`.
     """
 
     if t.TYPE_CHECKING:  # pragma: no cover
@@ -1076,6 +1324,7 @@ class FSQLALiteUserDatastore(SQLAlchemyUserDatastore, UserDatastore):
         role_model: t.Type[RoleMixin],
         webauthn_model: t.Type[WebAuthnMixin] | None = None,
         refresh_tracker_model: t.Type[RefreshTrackerMixin] | None = None,
+        session_tracker_model: t.Type[SessionTrackerMixin] | None = None,
     ):
         SQLAlchemyUserDatastore.__init__(
             self,
@@ -1084,6 +1333,7 @@ class FSQLALiteUserDatastore(SQLAlchemyUserDatastore, UserDatastore):
             role_model,
             webauthn_model,
             refresh_tracker_model,
+            session_tracker_model,
         )
 
 
@@ -1098,6 +1348,7 @@ class MongoEngineUserDatastore(MongoEngineDatastore, UserDatastore):
     :param role_model: See :ref:`Models <models_topic>`.
     :param webauthn_model: See :ref:`Models <models_topic>`.
     :param refresh_tracker_model: See :ref:`Models <models_topic>`.
+    :param session_tracker_model: See :ref:`Models <models_topic>`.
     """
 
     def __init__(
@@ -1107,10 +1358,16 @@ class MongoEngineUserDatastore(MongoEngineDatastore, UserDatastore):
         role_model: t.Type[RoleMixin],
         webauthn_model: t.Type[WebAuthnMixin] | None = None,
         refresh_tracker_model: t.Type[RefreshTrackerMixin] | None = None,
+        session_tracker_model: t.Type[SessionTrackerMixin] | None = None,
     ):
         MongoEngineDatastore.__init__(self, db)
         UserDatastore.__init__(
-            self, user_model, role_model, webauthn_model, refresh_tracker_model
+            self,
+            user_model,
+            role_model,
+            webauthn_model,
+            refresh_tracker_model,
+            session_tracker_model,
         )
 
     def find_user(self, case_insensitive=False, **kwargs):
@@ -1187,12 +1444,9 @@ class MongoEngineUserDatastore(MongoEngineDatastore, UserDatastore):
         self.put(user)  # type: ignore
 
     def delete_webauthn(self, user: UserMixin, webauthn: WebAuthnMixin) -> None:
-        # in-memory user model will have webauthn removed AND with delete-orphan will
-        # have webauthn row deleted.
-        # user.webauthn.remove(webauthn)
         self.delete(webauthn)
-        self.reload(user)
         self.put(user)
+        self.reload(user)
 
     def create_refresh_tracker(
         self,
@@ -1249,6 +1503,78 @@ class MongoEngineUserDatastore(MongoEngineDatastore, UserDatastore):
             self.commit()
         return won, refresh_tracker
 
+    def create_session_tracker(
+        self,
+        user: UserMixin,
+        expires_at: datetime,
+        **kwargs: t.Any,
+    ) -> tuple[SessionTrackerMixin, str]:
+
+        assert self.session_tracker_model
+
+        session_id = secrets.token_urlsafe()
+        sess_tracker = self.session_tracker_model(
+            user=user,
+            fs_uniquifier=user.fs_uniquifier,
+            session_id=hash_session_id(session_id),
+            expires_at=expires_at,
+            prev_session_id=None,
+            prev_expires_at=None,
+            **kwargs,
+        )
+        user.session_trackers.append(sess_tracker)
+        self.put(sess_tracker)  # type: ignore
+        self.put(user)  # type: ignore
+        return sess_tracker, session_id
+
+    def delete_session_tracker(
+        self, user: UserMixin, sess_tracker: SessionTrackerMixin
+    ) -> None:
+        self.delete(sess_tracker)
+        self.put(user)
+        self.reload(user)
+
+    def find_session_tracker(
+        self, sid: str, load_user: bool = True, find_prev: bool = False
+    ) -> tuple[SessionTrackerMixin | None, UserMixin | None]:
+        assert self.session_tracker_model
+        stm = self.session_tracker_model
+
+        if not sid:  # pragma: no cover
+            return None, None
+
+        sid_column = "prev_session_id" if find_prev else "session_id"
+        query = {f"{sid_column}": hash_session_id(sid)}
+
+        sess_tracker = stm.objects(**query).first()  # type: ignore
+        if sess_tracker and load_user:
+            return sess_tracker, sess_tracker.user
+
+        return sess_tracker, None
+
+    def session_regenerate(
+        self,
+        user: UserMixin,
+        session_tracker: SessionTrackerMixin,
+        prev_session_id: str | None = None,
+        prev_expires_at: datetime | None = None,
+    ) -> str | None:
+        assert self.session_tracker_model
+        stm = self.session_tracker_model
+
+        new_session_id = secrets.token_urlsafe()
+        won = stm.objects(  # type: ignore[attr-defined]
+            session_id=session_tracker.session_id
+        ).update_one(
+            session_id=hash_session_id(new_session_id),
+            prev_session_id=prev_session_id if prev_session_id else None,
+            prev_expires_at=prev_expires_at,
+            fs_uniquifier=user.fs_uniquifier,
+        )
+        self.commit()
+        self.reload(session_tracker)
+        return new_session_id if won else None
+
 
 class PeeweeUserDatastore(PeeweeDatastore, UserDatastore):
     """A UserDatastore implementation that assumes the
@@ -1266,6 +1592,7 @@ class PeeweeUserDatastore(PeeweeDatastore, UserDatastore):
         role_link,
         webauthn_model=None,
         refresh_tracker_model=None,
+        session_tracker_model=None,
     ):
         """
         :param db:
@@ -1274,12 +1601,18 @@ class PeeweeUserDatastore(PeeweeDatastore, UserDatastore):
         :param role_link: A model implementing the many-to-many user-role relation
         :param webauthn_model: A webauthn model class definition
         :param refresh_tracker_model: See :ref:`Models <models_topic>`.
+        :param session_tracker_model: See :ref:`Models <models_topic>`.
 
 
         """
         PeeweeDatastore.__init__(self, db)
         UserDatastore.__init__(
-            self, user_model, role_model, webauthn_model, refresh_tracker_model
+            self,
+            user_model,
+            role_model,
+            webauthn_model,
+            refresh_tracker_model,
+            session_tracker_model,
         )
         self.UserRole = role_link
 
@@ -1471,3 +1804,99 @@ class PeeweeUserDatastore(PeeweeDatastore, UserDatastore):
             self.commit()
 
         return won, upd_tracker
+
+    def create_session_tracker(
+        self,
+        user: UserMixin,
+        expires_at: datetime,
+        **kwargs: dict[str, t.Any],
+    ) -> tuple[SessionTrackerMixin, str]:
+        assert self.session_tracker_model
+
+        session_id = secrets.token_urlsafe()
+        session_tracker = self.session_tracker_model(
+            user=user,
+            fs_uniquifier=user.fs_uniquifier,
+            session_id=hash_session_id(session_id),
+            expires_at=expires_at,
+            prev_session_id=None,
+            prev_expires_at=None,
+            **kwargs,
+        )
+        # user.session_trackers.append(session_tracker)
+        self.put(session_tracker)
+        # self.put(user)
+        return session_tracker, session_id
+
+    def find_session_tracker(
+        self, sid: str, load_user: bool = True, find_prev: bool = False
+    ) -> tuple[SessionTrackerMixin | None, UserMixin | None]:
+        assert self.session_tracker_model
+        if not sid:  # pragma: no cover
+            return None, None
+
+        sid_column = (
+            self.session_tracker_model.prev_session_id
+            if find_prev
+            else self.session_tracker_model.session_id
+        )
+        from peewee import JOIN
+
+        try:
+            if load_user:
+                pk_name = self.user_model.get_pk_name()
+                stmt = (
+                    self.session_tracker_model.select(  # type: ignore[attr-defined]
+                        self.session_tracker_model, self.user_model
+                    )
+                    .join(
+                        self.user_model,
+                        JOIN.INNER,
+                        on=(
+                            self.session_tracker_model.user_id
+                            == getattr(self.user_model, pk_name)
+                        ),
+                    )
+                    .where(sid_column == hash_session_id(sid))
+                )  # type: ignore
+                sess_tracker = stmt.get()
+                return sess_tracker, sess_tracker.user
+            else:
+                sess_tracker = (
+                    self.session_tracker_model.filter(  # type: ignore[attr-defined]
+                        session_id=hash_session_id(sid)
+                    ).get()
+                )
+                return sess_tracker, None
+        except self.session_tracker_model.DoesNotExist:  # type: ignore[attr-defined]
+            return None, None
+
+    def session_regenerate(
+        self,
+        user: UserMixin,
+        session_tracker: SessionTrackerMixin,
+        prev_session_id: str | None = None,
+        prev_expires_at: datetime | None = None,
+    ) -> str | None:
+        assert self.session_tracker_model
+        stm = self.session_tracker_model
+
+        new_session_id = secrets.token_urlsafe()
+        row_cnt = (
+            stm.update(  # type: ignore[attr-defined]
+                session_id=hash_session_id(new_session_id),
+                prev_session_id=prev_session_id if prev_session_id else None,
+                prev_expires_at=prev_expires_at,
+                fs_uniquifier=user.fs_uniquifier,
+            )
+            .where(
+                stm.session_id == session_tracker.session_id,
+            )
+            .execute()
+        )
+        # peewee is in autocommit mode - and there is no notion of keeping in-memory
+        # objects up to date - so be sure to reload.
+        upd_tracker = self.reload(session_tracker)
+        if not upd_tracker:  # pragma: no cover
+            return None
+        return new_session_id if row_cnt == 1 else None

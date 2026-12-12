@@ -2335,6 +2335,48 @@ Refresh Tokens
 
     Default: ``{"samesite": "Strict", "httponly": True, "secure": True}``
 
+Session Protection
+-------------------
+
+    .. versionadded:: 5.10.0
+
+.. py:data:: SECURITY_SESSION_PROTECTION
+
+    Specifies if Flask-Security should enable session protection/management support.
+
+    Default: ``False``
+
+.. py:data:: SECURITY_SESSION_ID_NAME
+
+    Name in Flask's session cookie to store the session identifier under.
+
+    Default: ``"_sid"``
+
+.. py:data:: SECURITY_SESSION_MAX_AGE
+
+    Timedelta specifying how long the session DB entry is valid. Note that
+    this completely independent of how long the session cookie is valid.
+
+    Default: ``timedelta(days=30)``
+
+.. py:data:: SECURITY_SESSION_GRACE_AGE
+
+    Timedelta specifying how long an old session id will still be accepted.
+    Session IDs are regnerated on changes in authority (e.g. change password).
+    To improve UX, for applications that might have multiple requests in flight
+    the old session id will be accepted for this long. This should be SHORT!
+
+    Default: ``timedelta(seconds=20)``
+
+.. py:data:: SECURITY_SESSION_STRICT
+
+    If True only session cookies that present a valid Flask-Security session id
+    will be considered valid. This is a transitional option to allow seamless use
+    of existing Flask-Login session cookie values.
+
+    Default: ``False``
+
+
 Feature Flags
 -------------
 All feature flags. By default all are ``False``/not enabled.
@@ -2354,6 +2396,7 @@ All feature flags. By default all are ``False``/not enabled.
 * :py:data:`SECURITY_MULTI_FACTOR_RECOVERY_CODES`
 * :py:data:`SECURITY_OAUTH_ENABLE`
 * :py:data:`SECURITY_REFRESH_TOKEN`
+* :py:data:`SECURITY_SESSION_PROTECTION`
 
 URLs and Views
 --------------
@@ -2521,8 +2564,9 @@ The default messages and error levels can be found in ``core.py``.
 * ``SECURITY_MSG_REAUTHENTICATION_REQUIRED``
 * ``SECURITY_MSG_REAUTHENTICATION_SUCCESSFUL``
 * ``SECURITY_MSG_REFRESH``
-* ``SECURITY_REFRESH_TOKEN_INVALID``
+* ``SECURITY_MSG_REFRESH_TOKEN_INVALID``
 * ``SECURITY_MSG_RETYPE_PASSWORD_MISMATCH``
+* ``SECURITY_MSG_SESSION_EXPIRED``
 * ``SECURITY_MSG_TWO_FACTOR_INVALID_TOKEN``
 * ``SECURITY_MSG_TWO_FACTOR_LOGIN_SUCCESSFUL``
 * ``SECURITY_MSG_TWO_FACTOR_CHANGE_METHOD_SUCCESSFUL``

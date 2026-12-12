@@ -68,6 +68,7 @@ from .forms import (
 )
 from .proxies import _security, _datastore
 from .quart_compat import get_quart_status
+from .session import session_regenerate
 from .signals import us_profile_changed, us_security_token_sent
 from .utils import (
     _,
@@ -660,6 +661,8 @@ def us_verify() -> ResponseReturnValue:
     if form.validate_on_submit():
         # verified - so set freshness time.
         session["fs_paa"] = time.time()
+        # regenerate session id
+        session_regenerate(form.user)
 
         if _security._want_json(request):
             return base_render_json(
