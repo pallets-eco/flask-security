@@ -754,7 +754,8 @@ def validate_redirect_url(url: str) -> bool:
     # slashes to those recognized by urllib. We need to test both variants
     # though because replacing a backslash with a slash can result in different
     # ways to inject shit.
-    for url_variant in (url, url.replace("\\", "/")):
+    url_variants = (url, url.replace("\\", "/"))
+    for url_variant in url_variants:
         # Browsers are great at accepting crappy data, so `////example.com` is
         # handled like `//example.com`, even though it's invalid and `urlparse`
         # will not set a netloc when receiving such a URL.
@@ -766,9 +767,13 @@ def validate_redirect_url(url: str) -> bool:
         if url_info.scheme and not url_info.netloc:
             return False
 
-    url_next = urlsplit(url)
     url_base = urlsplit(request.host_url)
-    if (url_next.netloc or url_next.scheme) and url_next.netloc != url_base.netloc:
+    for url_variant in url_variants:
+        url_next = urlsplit(url_variant)
+        if not (url_next.netloc or url_next.scheme):
+            continue
+        if url_next.netloc == url_base.netloc:
+            continue
         base_domain = current_app.config.get("SERVER_NAME")
         if (
             _config_value("REDIRECT_ALLOW_SUBDOMAINS")
@@ -778,14 +783,15 @@ def validate_redirect_url(url: str) -> bool:
                 or url_next.netloc.endswith(f".{base_domain}")
             )
         ):
-            return True
+            continue
         base_domain = _config_value("REDIRECT_BASE_DOMAIN")
         if base_domain:
             allowable = [
                 base_domain if sub == "." else f"{sub}.{base_domain}"
                 for sub in _config_value("REDIRECT_ALLOWED_SUBDOMAINS")
             ]
-            return url_next.netloc in allowable
+            if url_next.netloc in allowable:
+                continue
         return False
     return True
 
