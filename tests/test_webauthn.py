@@ -1655,6 +1655,23 @@ def test_remember_token(client):
     assert b"Profile Page" in response.data
 
 
+def test_remember_token_unchecked_form(client):
+    # Forms based signin with 'remember' unchecked must not set remember token
+    # (the response form's hidden 'remember' field used to post back "False").
+    authenticate(client)
+    signin_data = reg_first_key(client)["signin"]
+    logout(client)
+
+    response = client.post("wan-signin", data=dict(identity="matt@lp.com"))
+    remember = get_form_input_value(response, "remember")
+    response = client.post(
+        get_form_action(response),
+        data=dict(credential=json.dumps(signin_data), remember=remember),
+    )
+    assert response.status_code == 302
+    assert not client.get_cookie("remember_token")
+
+
 @pytest.mark.two_factor()
 @pytest.mark.unified_signin()
 def test_remember_token_tf(client):
