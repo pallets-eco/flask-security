@@ -318,7 +318,13 @@ Administrative Management of Accounts
 The CLI and API provides administrators and the application control over accounts.
 
 * Deactivate immediately stops any access by the user to any
-  protected endpoints
+  protected endpoints, including the ``/refresh-token`` endpoint. Deactivation
+  flips the ``active`` flag, which the request-time ``is_active`` check
+  rejects; it does **not** revoke or delete any authentication mechanism
+  (sessions, auth tokens, refresh tokens, OAuth identities, WebAuthn
+  credentials, two-factor secrets, etc.). To invalidate those for a
+  compromised account, call :py:meth:`.UserDatastore.reset_user_access`
+  after deactivating.
 
   * CLI: ``user deactivate``
   * API: :py:meth:`.UserDatastore.deactivate_user`
