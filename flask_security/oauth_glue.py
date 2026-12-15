@@ -219,7 +219,13 @@ def oauth_verify_response(name: str) -> ResponseValue:
         assert oauth_provider is not None
         return oauth_provider.oauth_response_failure("VERIFY_ERROR_VIEW", e)
     next_loc = session.pop("fs_oauth_next", None)
-    if user and user.email == current_user.email:
+    # Match the authenticating user on fs_uniquifier rather than email, mirroring
+    # the WebAuthn verify path (see webauthn.py). fs_uniquifier is rotated by
+    # ``UserDatastore.reset_user_access`` and is the canonical stable identity
+    # for an authenticated principal; comparing on email can be spoofed when an
+    # application allows non-unique email identities or changes its
+    # ``SECURITY_USER_IDENTITY_ATTRIBUTES``. Closes #1357.
+    if user and str(user.fs_uniquifier) == str(current_user.fs_uniquifier):
         # regenerate session id
         session_regenerate(user)
         # verified - so set freshness time.

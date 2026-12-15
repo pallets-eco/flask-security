@@ -323,7 +323,7 @@ The CLI and API provides administrators and the application control over account
   * CLI: ``user deactivate``
   * API: :py:meth:`.UserDatastore.deactivate_user`
 * Reset user access - this disables all authentication mechanisms except password
-  (e.g. one-time password, passkeys, tokens)
+  (e.g. one-time password, passkeys, tokens, OAuth verify)
 
   * CLI: ``user reset_access``
   * API: :py:meth:`.UserDatastore.reset_user_access`

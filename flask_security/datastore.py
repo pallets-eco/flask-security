@@ -473,7 +473,8 @@ class UserDatastore:
         This will:
 
             * reset fs_uniquifier - which causes session cookie, session_trackers,
-              remember cookie, auth tokens to be unusable.
+              remember cookie, auth tokens, and OAuth verify (see
+              :func:`.oauth_verify_response`) to be unusable.
             * reset fs_token_uniquifier (if present) - cause auth tokens to be unusable
             * remove all unified signin TOTP secrets so those can't be used
             * remove all two-factor secrets so those can't be used
