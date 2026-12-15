@@ -701,13 +701,13 @@ def webauthn_signin() -> ResponseReturnValue:
             return base_render_json(form, include_user=False, additional=payload)
 
         # Copy the user's remember field into the next form - since that is
-        # auto-submitted.
+        # auto-submitted. Render False as "" - "False" would post back truthy.
         return _security.render_template(
             cv("WAN_SIGNIN_TEMPLATE"),
             wan_signin_form=form,
             wan_signin_response_form=_build_form(
                 "wan_signin_response_form",
-                remember=form.remember.data,
+                remember=form.remember.data or "",
                 next=form.next.data,
             ),
             wan_state=state_token,
