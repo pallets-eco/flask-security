@@ -331,6 +331,13 @@ class UserDatastore:
         authentication either via session or tokens.
         The user will not be able to log in again.
 
+        Deactivation flips the ``active`` flag, which the request-time
+        ``is_active`` check rejects; it does **not** revoke or delete any
+        authentication mechanism (sessions, auth tokens, refresh tokens,
+        OAuth identities, WebAuthn credentials, two-factor secrets, etc.).
+        To invalidate those in the case of a compromised account, call
+        :meth:`.UserDatastore.reset_user_access` after deactivating.
+
         :param user: The user to deactivate
         """
         if user.active:

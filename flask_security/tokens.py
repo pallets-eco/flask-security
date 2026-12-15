@@ -239,6 +239,16 @@ class RefreshTokenForm(Form):
         if not self.user:
             self.refresh_token.errors.append(get_message("USER_DOES_NOT_EXIST")[0])
             return False
+        # /refresh-token is anonymous (the caller only presents a refresh token,
+        # not a session cookie), so the standard request-time checks for
+        # deactivated or locked accounts do not run. Reject explicitly here so
+        # a deactivated or locked user can't trade a previously issued refresh
+        # token for a fresh access token. Closes #1358.
+        if not self.user.is_active:
+            self.refresh_token.errors.append(get_message("DISABLED_ACCOUNT")[0])
+            return False
+        if self.user.is_locked(self.refresh_token.errors):
+            return False
         return True
 
 

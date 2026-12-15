@@ -440,6 +440,7 @@ class UserMixin(BaseUserMixin):
             - security.recover_username
             - security.wan_signin_response
             - oauthresponse
+            - security.refresh
 
         For authentication endpoints it is called AFTER the credentials have been
         verified, and AFTER the check whether the user is disabled/deactivated

@@ -125,6 +125,58 @@ def test_refresh_errors(app, client, get_message):
 
 
 @pytest.mark.app_settings(testing_no_cookies=True)
+@pytest.mark.settings(refresh_token_cookie_name=None)
+def test_refresh_deactivated_user(app, client, get_message):
+    # Regression test for #1358: a refresh token belonging to a user who has
+    # since been deactivated must not be exchangeable for a fresh access
+    # token. The /refresh-token endpoint is anonymous, so the standard
+    # request-time is_active check doesn't run; the form has to reject
+    # explicitly.
+    response = json_authenticate(client)
+    refresh_token = response.json["response"]["user"]["refresh_token"]
+
+    with app.test_request_context("/"):
+        user = app.security.datastore.find_user(email="matt@lp.com")
+        app.security.datastore.deactivate_user(user)
+        app.security.datastore.commit()
+
+    response = client.post("/refresh-token", json={"refresh_token": refresh_token})
+    assert response.status_code == 400
+    assert response.json["response"]["errors"][0].encode("utf-8") == get_message(
+        "DISABLED_ACCOUNT"
+    )
+
+
+def _locked(self, form_error):
+    # Used by tests below to lock matt mid-session via monkeypatch.
+    if self.email == "matt@lp.com":
+        form_error.append("You are not allowed to do that")
+        return True
+    return False
+
+
+@pytest.mark.app_settings(testing_no_cookies=True)
+@pytest.mark.settings(refresh_token_cookie_name=None)
+def test_refresh_locked_user(app, client, get_message, monkeypatch):
+    # Regression test for #1358: a refresh token belonging to a user whose
+    # account is locked (per UserMixin.is_locked) must not be exchangeable
+    # for a fresh access token. We authenticate first, then flip
+    # ``is_locked`` on the user model so the lock only applies to the
+    # refresh-token call.
+    response = json_authenticate(client)
+    refresh_token = response.json["response"]["user"]["refresh_token"]
+
+    with app.test_request_context("/"):
+        user = app.security.datastore.find_user(email="matt@lp.com")
+        User = type(user)
+    monkeypatch.setattr(User, "is_locked", _locked)
+
+    response = client.post("/refresh-token", json={"refresh_token": refresh_token})
+    assert response.status_code == 400
+    assert response.json["response"]["errors"][0] == "You are not allowed to do that"
+
+
+@pytest.mark.app_settings(testing_no_cookies=True)
 @pytest.mark.settings(
     refresh_token_max_idle=timedelta(hours=1), refresh_token_cookie_name=None
 )

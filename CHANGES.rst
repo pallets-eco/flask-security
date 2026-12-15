@@ -23,6 +23,14 @@ Fixes
 +++++
 - (:issue:`1317`) Delete any recovery codes when a user disables MFA (controlled by
   :py:data:`SECURITY_MULTI_FACTOR_RECOVERY_CODES_DELETE_ON_DISABLE`).
+- (:issue:`1358`) The ``/refresh-token`` endpoint now rejects refresh tokens whose
+  target user is deactivated (``is_active`` is ``False``) or locked
+  (``is_locked`` returns ``True``). Previously a previously issued refresh
+  token could be exchanged for a fresh access token even after the target
+  user was deactivated or locked. The ``deactivate_user`` docstring and
+  features docs now also clarify that deactivation flips the ``active``
+  flag but does not revoke any authentication mechanism, and point to
+  :py:meth:`.UserDatastore.reset_user_access` for full revocation.
 
 
 Backwards Compatibility Concerns
