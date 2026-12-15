@@ -1113,6 +1113,7 @@ class SQLAlchemyUserDatastore(SQLAlchemyDatastore, UserDatastore):
         more awkward due to our 3 different supported interfaces to SQLAlchemy.
         """
         try:
+            session.flush()
             res = session.execute(
                 update(rtm)
                 .where(
@@ -1126,7 +1127,7 @@ class SQLAlchemyUserDatastore(SQLAlchemyDatastore, UserDatastore):
                 )
                 .execution_options(synchronize_session=False, populate_existing=True)
             )
-            # If we won commit now else revoke
+            # If we won, commit now, else revoke
             if res.rowcount == 1:
                 self.commit()
                 return True, refresh_tracker
@@ -1135,25 +1136,11 @@ class SQLAlchemyUserDatastore(SQLAlchemyDatastore, UserDatastore):
                 self.put(refresh_tracker)
                 self.commit()
                 return False, refresh_tracker
-        except OperationalError as e:  # pragma: no cover
-            # psycopg3 (sqlstate), psycopg2 (pgcode)
-            # pymysql/mariadb - sqlstate (HY000) and
-            #  e.orig.args[0] == 1020 (serialization failure) 1213 (deadlock)
-            if not e.orig:  # pragma: no cover
-                raise
-            mysql_cas = False
-            if getattr(e.orig, "sqlstate", None) in ["HY000"]:
-                if hasattr(e.orig, "args") and len(e.orig.args) > 0:
-                    mysql_cas = e.orig.args[0] in [1020, 1213]
-            postgres_cas = False
-            if getattr(e.orig, "sqlstate", getattr(e.orig, "pgcode", None)) in [
-                "40001",
-                "40P01",
-            ]:
-                postgres_cas = True
-            if not mysql_cas and not postgres_cas:
-                raise
+        except OperationalError as e:
             session.rollback()
+            if not self._is_conflict(e):
+                # Some other DBAPI error
+                raise
             if not (
                 upd_tracker := self.find_refresh_tracker(refresh_tracker.refresh_family)
             ):

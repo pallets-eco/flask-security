@@ -22,7 +22,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from flask_security import session_tracker_created
 from flask_security.utils import naive_utcnow
-from tests.conftest import db_isolation
+from tests.conftest import db_isolation, fake_db_errors, FakeOtherDBError
 from tests.test_oauthglue import MockAuthlibFlaskClient
 from tests.test_utils import (
     check_signals,
@@ -455,26 +455,7 @@ def test_racing_session(app, clients):
         assert len(user.session_trackers) == 1
 
 
-class FakePostgresSerializationError(Exception):
-    """Mimics the attributes a Postgres driver puts on a serialization failure."""
-
-    pgcode = "40001"  # psycopg2
-    sqlstate = "40001"  # psycopg3
-
-
-class FakeMysqlSerializationError(Exception):
-    sqlstate = "HY000"
-    args = (1020,)
-
-
-class FakeOtherDBError(Exception):
-    pass
-
-
-@pytest.mark.parametrize(
-    "exc",
-    [FakePostgresSerializationError, FakeMysqlSerializationError, FakeOtherDBError],
-)
+@pytest.mark.parametrize("exc", fake_db_errors)
 @pytest.mark.changeable()
 @pytest.mark.app_settings(propagate_exceptions=False)
 def test_conflict_returns_409(app, client, monkeypatch, exc):

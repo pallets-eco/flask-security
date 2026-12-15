@@ -1361,3 +1361,27 @@ def _teardown_sqlite_local(db_info):
     if db_info.get("path", None):
         os.close(db_info["f"])
         os.remove(db_info["path"])
+
+
+# These are used testing SQLAlchemy error paths when using 'execute' directly.
+class FakePostgresSerializationError(Exception):
+    """Mimics the attributes a Postgres driver puts on a serialization failure."""
+
+    pgcode = "40001"  # psycopg2
+    sqlstate = "40001"  # psycopg3
+
+
+class FakeMysqlSerializationError(Exception):
+    sqlstate = "HY000"
+    args = (1020,)
+
+
+class FakeOtherDBError(Exception):
+    pass
+
+
+fake_db_errors = [
+    FakePostgresSerializationError,
+    FakeMysqlSerializationError,
+    FakeOtherDBError,
+]
