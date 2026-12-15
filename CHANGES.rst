@@ -23,6 +23,11 @@ Fixes
 +++++
 - (:issue:`1317`) Delete any recovery codes when a user disables MFA (controlled by
   :py:data:`SECURITY_MULTI_FACTOR_RECOVERY_CODES_DELETE_ON_DISABLE`).
+- (:issue:`1357`) ``oauth_verify_response`` now matches the authenticating user
+  on ``fs_uniquifier`` instead of ``email``, mirroring the WebAuthn verify path.
+  This makes the identity check robust to applications that allow non-unique
+  email identities, and means ``UserDatastore.reset_user_access`` (which rotates
+  ``fs_uniquifier``) also stops a stale OAuth verify from re-establishing freshness.
 
 
 Backwards Compatibility Concerns

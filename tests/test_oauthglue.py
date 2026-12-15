@@ -566,6 +566,76 @@ def test_verify_evil_user(app, sqlalchemy_datastore, get_message):
     assert "fs_oauth_next" not in session
 
 
+@pytest.mark.settings(oauth_enable=True)
+def test_verify_rejects_same_email_different_uniquifier(
+    monkeypatch, app, sqlalchemy_datastore, get_message
+):
+    # Regression test for #1357: oauth_verify_response must match the
+    # authenticating user on fs_uniquifier, not email. If the identity
+    # lookup returns a record that shares the current user's email but
+    # has a different fs_uniquifier (e.g. an application that allows
+    # non-unique email identities, or a custom datastore), verify must
+    # be rejected rather than silently re-establishing freshness.
+    init_app_with_options(
+        app,
+        sqlalchemy_datastore,
+        **{"security_args": {"oauth": MockAuthlibFlaskClient()}},
+    )
+    client = app.test_client()
+    authenticate(client)  # current_user is matt@lp.com
+
+    # Build a fake principal with matt's email but a distinct fs_uniquifier.
+    # The rejected branch of oauth_verify_response only reads .fs_uniquifier
+    # from the looked-up user, so a SimpleNamespace is sufficient.
+    from types import SimpleNamespace
+
+    with app.test_request_context("/"):
+        real_matt = app.security.datastore.find_user(email="matt@lp.com")
+        evil_twin_email = real_matt.email
+        evil_twin_uniquifier = f"{real_matt.fs_uniquifier}_spoofed"
+
+    evil_twin = SimpleNamespace(
+        email=evil_twin_email,
+        fs_uniquifier=evil_twin_uniquifier,
+    )
+
+    original_find_user = app.security.datastore.find_user
+
+    def fake_find_user(*args, **kwargs):
+        # Only the oauth identity lookup passes email=; everything else
+        # (e.g. session-based current_user reload) falls through to the
+        # real datastore.
+        if kwargs.get("email") == evil_twin_email:
+            return evil_twin
+        return original_find_user(*args, **kwargs)
+
+    monkeypatch.setattr(app.security.datastore, "find_user", fake_find_user)
+
+    oauth_app = app.security.oauthglue.oauth_app
+    oauth_app.github.set_identity(evil_twin_email)
+
+    reset_fresh(client, app.config["SECURITY_FRESHNESS"])
+    response = client.get("/fresh", follow_redirects=True)
+    github_url = get_form_action(response, 1)
+    response = client.post(github_url, follow_redirects=False)
+
+    with capture_flashes() as flashes:
+        redirect_url = urllib.parse.urlsplit(urllib.parse.unquote(response.location))
+        local_redirect = urllib.parse.parse_qs(redirect_url.query)["redirect_uri"][0]
+        response = client.get(local_redirect, follow_redirects=True)
+
+    # Verify was rejected because evil_twin.fs_uniquifier !=
+    # current_user.fs_uniquifier, even though evil_twin.email ==
+    # current_user.email. Under the pre-#1357 email comparison this would
+    # have been accepted.
+    assert flashes[0]["category"] == "error"
+    assert flashes[0]["message"].encode("utf-8") == get_message(
+        "IDENTITY_NOT_REGISTERED", id=evil_twin_email
+    )
+    session = get_session(response)
+    assert "fs_oauth_next" not in session
+
+
 @pytest.mark.settings(
     oauth_enable=True,
     oauth_builtin_providers=["github"],
