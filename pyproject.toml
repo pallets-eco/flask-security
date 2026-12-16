@@ -71,6 +71,7 @@ tests = [
     "pydocstyle",
     "pytest-cache",
     "pytest-cov",
+    "pytest-xdist",
     "pytest",
     "qrcode",
     # authlib requires requests
