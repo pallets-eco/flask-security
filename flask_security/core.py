@@ -796,6 +796,13 @@ def _user_loader(user_id):
     return None
 
 
+def _remember_not_fresh(app, user, **extra):
+    # Remember cookie is never 'fresh'. Any fs_paa in the session isn't this
+    # user's - Flask-Login only uses the cookie if the session has no valid user.
+    set_request_attr("fs_paa", 0)
+    session.pop("fs_paa", None)
+
+
 def _request_loader(request):
     # Short-circuit if we have already been called and verified.
     # This can happen since Flask-Login will call us (if no session) and our own
@@ -866,6 +873,7 @@ def _get_login_manager(app, security):
 
     lm.user_loader(_user_loader)
     lm.request_loader(_request_loader)
+    user_loaded_from_cookie.connect(_remember_not_fresh)
     # Set Flask-Login handler so @login_required will have same behavior as
     # @auth_required
     lm.unauthorized_callback = security._unauthn_handler

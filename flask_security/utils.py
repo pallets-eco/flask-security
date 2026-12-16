@@ -386,7 +386,10 @@ def check_and_update_authn_fresh(
     new_exp = now + grace
     grace_ts = int(new_exp.timestamp())
 
-    if fs_gexp := session.get("fs_gexp", None):
+    # grace is kept in the session - not supported for auth tokens.
+    if get_request_attr("fs_authn_via") != "token" and (
+        fs_gexp := session.get("fs_gexp", None)
+    ):
         if now.timestamp() < fs_gexp:
             # Within grace period - extend it, and we're good.
             session["fs_gexp"] = grace_ts

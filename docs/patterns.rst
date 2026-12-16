@@ -181,6 +181,7 @@ using the :py:data:`SECURITY_FRESHNESS` and :py:data:`SECURITY_FRESHNESS_GRACE_P
     as well as in the authentication token. One of these must be presented or freshness
     will fail. You can disallow using the value in the authentication token by setting
     :py:data:`SECURITY_FRESHNESS_ALLOW_AUTH_TOKEN` to ``False``.
+    A user authenticated by the remember cookie is never fresh.
     You can disable freshness by setting ``SECURITY_FRESHNESS`` to ``timedelta(minutes=-1)``
 
 
