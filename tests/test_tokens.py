@@ -19,7 +19,7 @@ from sqlalchemy import Column, String
 from flask_security.datastore import PeeweeDatastore
 from flask_security.tokens import RefreshTokenErrors, RefreshTokenForm
 from flask_security.utils import parse_auth_token
-from tests.conftest import db_isolation
+from tests.conftest import FakeOtherDBError, db_isolation, fake_db_errors
 from tests.test_csrf import _get_csrf_token
 from tests.test_utils import (
     check_signals,
@@ -509,3 +509,48 @@ def test_racing_refresh(app, clients):
         assert len(user.refresh_trackers) == 1
         assert user.refresh_trackers[0].gen == 2
         assert user.refresh_trackers[0].revoked_at is not None
+
+
+@pytest.mark.parametrize("exc", fake_db_errors)
+@pytest.mark.app_settings(testing_no_cookies=True, propagate_exceptions=False)
+@pytest.mark.settings(refresh_token_cookie_name=None)
+def test_conflict_static(app, client, monkeypatch, exc):
+    from sqlalchemy.exc import OperationalError
+
+    ds = app.security.datastore
+    real_flush = ds.db.session.flush
+    armed = {"on": False}
+
+    def flaky_flush():
+        if armed["on"]:
+            armed["on"] = False  # fail once, then behave normally
+            raise OperationalError("FLUSH", None, exc("could not serialize access"))
+        return real_flush()
+
+    monkeypatch.setattr(ds.db.session, "flush", flaky_flush)
+
+    response = json_authenticate(client)
+    auth_token = response.json["response"]["user"]["authentication_token"]
+    refresh_token = response.json["response"]["user"]["refresh_token"]
+    armed["on"] = True
+
+    code = 500 if exc is FakeOtherDBError else 400
+    # On any conflict DB error  - the refresh tracker should be revoked
+    # and 400 returned. If other DB error - token not revoked and 500 returned
+    response = client.post("/refresh-token", json={"refresh_token": refresh_token})
+    assert response.status_code == code
+    # internal server errors aren't JSON by default
+    assert response.is_json if exc is not FakeOtherDBError else True
+
+    with app.test_request_context("/"):
+        user = app.security.datastore.find_user(email="matt@lp.com")
+        assert len(user.refresh_trackers) == 1
+        if exc is FakeOtherDBError:
+            assert user.refresh_trackers[0].revoked_at is None
+        else:
+            assert user.refresh_trackers[0].revoked_at is not None
+
+    # the session must still be usable (no PendingRollbackError leaking out)
+    headers = {"Authentication-Token": auth_token, "Accept": "application/json"}
+    resp = client.get("/profile", headers=headers)
+    assert resp.status_code == 200
