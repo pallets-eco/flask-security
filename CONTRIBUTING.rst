@@ -10,7 +10,11 @@ Contributing
 Contributions are welcome.  If you would like add features or fix bugs,
 please review the information below.
 
-One source of history or ideas are the `bug reports`_.
+As part of Pallets-Eco, Flask-Security ascribes to their `AI and LLM policy`_
+Please note: AI contributions/PRs for bug fixes (that AI didn't generate)
+will not be accepted.
+
+One source of history or ideas are the `issues`_.
 There you can find ideas for requested features, or the remains of rejected
 ideas.
 
@@ -20,7 +24,8 @@ useful - if your feature has limited applicability, consider making a small
 change that ENABLES your feature, rather than trying to get the entire feature
 into Flask-Security.
 
-.. _bug reports: https://github.com/pallets-eco/flask-security/issues
+.. _issues: https://github.com/pallets-eco/flask-security/issues
+.. _AI and LLM policy: https://palletsprojects.com/contributing/llm-ai
 
 
 Checklist
@@ -32,6 +37,8 @@ Checklist
     * Make sure any new public API methods have good docstrings, are picked up by
       the api.rst document, and are exposed in __init__.py if appropriate.
     * Add appropriate info to CHANGES.rst
+    * Please make the PR human - the overly verbose and pedantic descriptions,
+      comments, and code of AI will be rejected.
 
 
 Getting the code
