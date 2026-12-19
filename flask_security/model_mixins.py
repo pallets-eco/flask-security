@@ -158,7 +158,7 @@ class UserMixin(BaseUserMixin):
         """Returns `True` if the user is active."""
         return self.active
 
-    def get_auth_token(self) -> str | bytes:
+    def get_auth_token(self, paa: int | float | None = None) -> str | bytes:
         """Constructs the user's authentication token.
 
         :raises ValueError: If ``fs_token_uniquifier`` is part of model but not set.
@@ -181,16 +181,20 @@ class UserMixin(BaseUserMixin):
         .. versionchanged:: 5.5.0
             Remove session id (never set or used); added fs_paa (last authentication
             timestamp)
+        .. versionchanged:: 5.9.x
+            Added optional freshness (primary authenticated at) option. If None
+            (the default) then will be set to current time (seconds)
         """
         from .proxies import _datastore
 
         uid = getattr(self, _datastore.get_token_uniquifier_name())
         if not uid:
             raise ValueError()
+        paa = time.time() if paa is None else paa
         tdata: dict[str, t.Any] = {
             "ver": str(5),
             "uid": uid,
-            "fs_paa": time.time(),  # equivalent of session["fs_paa"]
+            "fs_paa": paa,  # equivalent of session["fs_paa"]
             "exp": int(cv("TOKEN_EXPIRE_TIMESTAMP")(self)),  # if >0 then shorter of
             # :data:SECURITY_MAX_AGE and this.
         }
