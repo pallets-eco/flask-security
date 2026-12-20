@@ -331,6 +331,11 @@ class UserDatastore:
         authentication either via session or tokens.
         The user will not be able to log in again.
 
+        .. note::
+            This does NOT change any of the user's authentication mechanisms - and
+            once re-actived the user will be able to use any mechanisms previously
+            set up.
+
         :param user: The user to deactivate
         """
         if user.active:

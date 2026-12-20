@@ -2830,6 +2830,12 @@ components:
         refresh_token:
           type: string
           description: The refresh token retrieved from an authentication endpoint.
+        authentication_token:
+          type: string
+          description: >
+            Existing valid (but possibly expired) auth token. If provided then
+            the returned auth_token will inherit its 'freshness'. If not then
+            the new auth_token will be considered not-fresh.
   headers:
     X-CSRF-Token:
       description: CSRF token

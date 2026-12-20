@@ -124,10 +124,15 @@ The refresh token feature consists of:
   - revoke refresh token/tracker on logout
 
 The refresh token (when enabled) is returned along with the authentication token from any
-authentication endpoint. By default, it is returned as a cookie (http-only).
+authentication endpoint. By default (:data:`SECURITY_REFRESH_COOKIE_NAME`),
+it is returned as a cookie (see :data:`SECURITY_REFRESH_TOKEN_COOKIE`).
 Each new refresh token is tracked in the DB with a FsRefreshTracker entry.
-Each time a new authentication_token is requested (via the .refresh_token endpoint) the generation
-number of the refresh tracker entry is incremented, and a new refresh token is generated and returned.
+Each time a new authentication token is requested (via the .refresh_token endpoint) the generation
+number of the refresh tracker entry is incremented, and a new authentication token is generated.
+Both the refresh token and authentication token are returned.
+If an existing authentication token is provided as part of the .refresh_token request, its
+freshness will be inherited by the new authentication token - otherwise the new authentication token
+will be considered 'not-fresh'.
 This effectively makes refresh tokens single use.
 
 .. warning::

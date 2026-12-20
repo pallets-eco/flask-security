@@ -27,6 +27,7 @@ from tests.test_utils import (
     logout,
     FakeSerializer,
     verify_token,
+    is_authenticated,
 )
 
 pytestmark = pytest.mark.refresh_token()
@@ -554,3 +555,194 @@ def test_conflict_static(app, client, monkeypatch, exc):
     headers = {"Authentication-Token": auth_token, "Accept": "application/json"}
     resp = client.get("/profile", headers=headers)
     assert resp.status_code == 200
+
+
+@pytest.mark.app_settings(testing_no_cookies=True)
+@pytest.mark.settings(
+    refresh_token_cookie_name=None,
+    freshness=timedelta(hours=1),
+    token_max_age=timedelta(hours=3),
+)
+def test_refresh_not_fresh(app, client, get_message):
+    # refreshing a refresh token shouldn't create a fresh auth token unless existing
+    # auth_token is passed in and is fresh
+    with freeze_time(datetime.now(timezone.utc) + timedelta(minutes=-30)):
+        response = json_authenticate(client)
+        token = response.json["response"]["user"]["authentication_token"]
+        refresh_token = response.json["response"]["user"]["refresh_token"]
+
+    assert is_authenticated(client, get_message, token)
+    headers = {"Authentication-Token": token, "Accept": "application/json"}
+    response = client.get("/fresh", headers=headers)
+    assert response.status_code == 200
+
+    # refresh passing in existing auth_token - new auth_token should be fresh
+    response = client.post(
+        "/refresh-token",
+        json={"refresh_token": refresh_token, "authentication_token": token},
+    )
+    token2 = response.json["response"]["user"]["authentication_token"]
+    refresh_token2 = response.json["response"]["user"]["refresh_token"]
+    headers = {"Authentication-Token": token2, "Accept": "application/json"}
+    response = client.get("/fresh", headers=headers)
+    assert response.status_code == 200
+
+    # refresh and get a new auth_token w/o sending in old one - new shouldn't be fresh!
+    response = client.post("/refresh-token", json={"refresh_token": refresh_token2})
+    token3 = response.json["response"]["user"]["authentication_token"]
+    headers = {"Authentication-Token": token3, "Accept": "application/json"}
+    response = client.get("/fresh", headers=headers)
+    assert response.status_code == 401
+    assert response.json["response"]["reauth_required"]
+
+
+@pytest.mark.app_settings(testing_no_cookies=True)
+@pytest.mark.settings(
+    refresh_token_cookie_name=None,
+    freshness=timedelta(hours=1),
+    token_max_age=timedelta(hours=3),
+)
+def test_refresh_with_nonfresh(app, client, get_message):
+    # refresh with an auth token that isn't fresh shouldn't produce a fresh auth token
+    with freeze_time(datetime.now(timezone.utc) + timedelta(hours=-2)):
+        response = json_authenticate(client)
+        token = response.json["response"]["user"]["authentication_token"]
+        refresh_token = response.json["response"]["user"]["refresh_token"]
+
+    assert is_authenticated(client, get_message, token)
+    headers = {"Authentication-Token": token, "Accept": "application/json"}
+    response = client.get("/fresh", headers=headers)
+    assert response.status_code == 401
+    assert response.json["response"]["reauth_required"]
+
+    # refresh passing in existing auth_token - new auth_token should not be fresh
+    response = client.post(
+        "/refresh-token",
+        json={"refresh_token": refresh_token, "authentication_token": token},
+    )
+    token2 = response.json["response"]["user"]["authentication_token"]
+    headers = {"Authentication-Token": token2, "Accept": "application/json"}
+    response = client.get("/fresh", headers=headers)
+    assert response.status_code == 401
+    assert response.json["response"]["reauth_required"]
+
+
+@pytest.mark.app_settings(testing_no_cookies=True)
+@pytest.mark.settings(refresh_token_cookie_name=None)
+def test_refresh_cross_user(app, client, get_message):
+    # refresh with different user's auth_token should fail
+    response = json_authenticate(client)
+    refresh_token = response.json["response"]["user"]["refresh_token"]
+
+    response_gal = json_authenticate(app.test_client(), email="gal@lp.com")
+    assert response_gal.status_code == 200
+    gal_token = response_gal.json["response"]["user"]["authentication_token"]
+
+    response = client.post(
+        "/refresh-token",
+        json={"refresh_token": refresh_token, "authentication_token": gal_token},
+    )
+    assert response.status_code == 400
+    assert response.json["response"]["errors"][0].encode("utf-8") == get_message(
+        "INVALID_CODE"
+    )
+    assert response.json["response"]["field_errors"]["authentication_token"][0].encode(
+        "utf-8"
+    ) == get_message("INVALID_CODE")
+
+
+@pytest.mark.app_settings(
+    TESTING_USER_MIXIN=UserWithTokenUniquifier, testing_no_cookies=True
+)
+@pytest.mark.settings(refresh_token_cookie_name=None)
+def test_refresh_cross_user_token_uniquifier(app, client, get_message):
+    # refresh with different user's auth_token should fail
+    response = json_authenticate(client)
+    refresh_token = response.json["response"]["user"]["refresh_token"]
+
+    response_gal = json_authenticate(app.test_client(), email="gal@lp.com")
+    assert response_gal.status_code == 200
+    gal_token = response_gal.json["response"]["user"]["authentication_token"]
+    # ensure test setup correct
+    with app.test_request_context("/"):
+        user = app.security.datastore.find_user(email="gal@lp.com")
+        tdata = parse_auth_token(gal_token)
+        assert user.fs_token_uniquifier == tdata["uid"]
+
+    response = client.post(
+        "/refresh-token",
+        json={"refresh_token": refresh_token, "authentication_token": gal_token},
+    )
+    assert response.status_code == 400
+    assert response.json["response"]["errors"][0].encode("utf-8") == get_message(
+        "INVALID_CODE"
+    )
+    assert response.json["response"]["field_errors"]["authentication_token"][0].encode(
+        "utf-8"
+    ) == get_message("INVALID_CODE")
+
+
+@pytest.mark.app_settings(testing_no_cookies=True)
+@pytest.mark.settings(refresh_token_cookie_name=None)
+def test_refresh_bad_auth_token(app, client, get_message):
+    # refresh with bogus auth_token
+    response = json_authenticate(client)
+    refresh_token = response.json["response"]["user"]["refresh_token"]
+    response = client.post(
+        "/refresh-token",
+        json={"refresh_token": refresh_token, "authentication_token": "garbled"},
+    )
+    assert response.status_code == 400
+    assert response.json["response"]["errors"][0].encode("utf-8") == get_message(
+        "INVALID_CODE"
+    )
+
+
+def _locked(self, form_error):
+    from flask import request
+
+    if request.endpoint == "security.refresh_token":
+        if self.email == "gal@lp.com":
+            form_error.append("You are not allowed to do that")
+            return True
+    return False
+
+
+@pytest.mark.app_settings(
+    testing_no_cookies=True, TESTING_USER_INJECT=dict(is_locked=_locked)
+)
+@pytest.mark.settings(refresh_token_cookie_name=None)
+def test_override_user_locked(app, client, get_message):
+    response = json_authenticate(client, email="gal@lp.com")
+    refresh_token = response.json["response"]["user"]["refresh_token"]
+    response = client.post(
+        "/refresh-token",
+        json={"refresh_token": refresh_token},
+    )
+    assert response.status_code == 400
+    assert response.json["response"]["errors"] == ["You are not allowed to do that"]
+    assert response.json["response"]["field_errors"]["refresh_token"] == [
+        "You are not allowed to do that"
+    ]
+
+
+@pytest.mark.app_settings(testing_no_cookies=True)
+@pytest.mark.settings(refresh_token_cookie_name=None)
+def test_user_inactive(app, client, get_message):
+    response = json_authenticate(client, email="gal@lp.com")
+    refresh_token = response.json["response"]["user"]["refresh_token"]
+
+    with app.test_request_context("/"):
+        user = app.security.datastore.find_user(email="gal@lp.com")
+        app.security.datastore.deactivate_user(user)
+        app.security.datastore.commit()
+
+    response = client.post(
+        "/refresh-token",
+        json={"refresh_token": refresh_token},
+    )
+    assert response.status_code == 400
+    assert response.json["response"]["errors"] == ["Account is disabled."]
+    assert response.json["response"]["field_errors"]["refresh_token"] == [
+        "Account is disabled."
+    ]

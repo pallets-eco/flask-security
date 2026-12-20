@@ -25,8 +25,9 @@ Fixes
   :py:data:`SECURITY_MULTI_FACTOR_RECOVERY_CODES_DELETE_ON_DISABLE`).
 - (:issue:`1362`) WebAuthn (passkey) sign-in always set the remember cookie, even if
   "Remember Me" wasn't checked.
-- (:pr:`xxxx`) Fix for GHSA-9pv9-3wm7-9j2f - Freshness in the session could apply to a
+- (:pr:`1371`) Fix for GHSA-9pv9-3wm7-9j2f - Freshness in the session could apply to a
   user loaded from the remember cookie or authenticated with an auth token.
+- (:issue:`1358`) Refresh token endpoint should validate locked or non-active accounts
 
 
 Backwards Compatibility Concerns

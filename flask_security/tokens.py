@@ -28,6 +28,7 @@ import typing as t
 from functools import partial
 
 from flask import abort, request, after_this_request, current_app, Response
+from flask_security.utils import parse_auth_token
 from itsdangerous import BadSignature
 from wtforms import StringField
 
@@ -194,12 +195,18 @@ def _revoke_refresh_tracker(
 
 class RefreshTokenForm(Form):
     """The refresh token form.
-    Given a valid refresh token, this will return a new access token.
+    Given a valid refresh token, this will return a new authorization token.
+    If an auth token is provided - use its freshness value - token might well
+    be expired - but must be valid.
     """
 
     refresh_token: StringField = StringField(
         get_form_field_xlate(_("Refresh Token")),
         validators=[IsString(), RequiredLocalize()],
+    )
+    authentication_token: StringField = StringField(
+        get_form_field_xlate(_("Authentication Token")),
+        validators=[IsString()],
     )
     submit: SubmitField = SubmitField(label=_get_form_field_label("submit"))
 
@@ -207,6 +214,7 @@ class RefreshTokenForm(Form):
     refresh_errors: RefreshTokenErrors | None = None
     refresh_tracker: RefreshTrackerMixin | None = None
     user: UserMixin | None = None
+    freshness: int | float = 0
 
     def __init__(self, *args: t.Any, **kwargs: t.Any):
         super().__init__(*args, **kwargs)
@@ -221,6 +229,7 @@ class RefreshTokenForm(Form):
 
         assert self.refresh_token.data is not None  # validator RequiredLocalize
         assert isinstance(self.refresh_token.errors, list)
+        assert isinstance(self.authentication_token.errors, list)
 
         self.refresh_tracker, self.refresh_errors, uid = verify_refresh_token(
             self.refresh_token.data
@@ -239,6 +248,27 @@ class RefreshTokenForm(Form):
         if not self.user:
             self.refresh_token.errors.append(get_message("USER_DOES_NOT_EXIST")[0])
             return False
+        if not self.user.is_active:
+            self.refresh_token.errors.append(get_message("DISABLED_ACCOUNT")[0])
+            return False
+        if self.user.is_locked(self.refresh_token.errors):
+            return False
+
+        # If an auth token was provided - validate it and extract freshness
+        if self.authentication_token.data:
+            try:
+                tdata = parse_auth_token(self.authentication_token.data, True)
+                # valid but ensure corresponds to refresh trackers user!
+                uid = getattr(self.user, _datastore.get_token_uniquifier_name())
+                if tdata.get("uid", None) != uid:
+                    self.authentication_token.errors.append(
+                        get_message("INVALID_CODE")[0]
+                    )
+                    return False
+                self.freshness = tdata.get("fs_paa", 0)
+            except (BadSignature, TypeError, ValueError):
+                self.authentication_token.errors.append(get_message("INVALID_CODE")[0])
+                return False
         return True
 
 
@@ -264,7 +294,9 @@ def refresh() -> ResponseValue:
         if won_race:
             payload = dict()
             payload["user"] = form.user.get_security_payload()
-            payload["user"]["authentication_token"] = form.user.get_auth_token()
+            payload["user"]["authentication_token"] = form.user.get_auth_token(
+                paa=form.freshness
+            )
 
             assert form.refresh_tracker
             refresh_token = get_refresh_token(form.refresh_tracker, form.user)

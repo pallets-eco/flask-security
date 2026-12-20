@@ -593,16 +593,15 @@ def do_flash(message: str, category: str) -> None:
         flash(message, category)
 
 
-def parse_auth_token(auth_token: str) -> dict[str, t.Any]:
+def parse_auth_token(auth_token: str, allow_expired: bool = False) -> dict[str, t.Any]:
     """Parse an authentication token.
     This will raise an exception if not properly signed or expired
     """
     tdata = dict()
 
+    max_age = None if allow_expired else _config_value("TOKEN_MAX_AGE").total_seconds()
     # This can raise BadSignature or SignatureExpired exceptions from itsdangerous
-    raw_data = _security.remember_token_serializer.loads(
-        auth_token, max_age=_config_value("TOKEN_MAX_AGE").total_seconds()
-    )
+    raw_data = _security.remember_token_serializer.loads(auth_token, max_age=max_age)
 
     # Version 3.x generated tokens that map to data with 3 elements,
     # and fs_uniquifier was on last element.
@@ -614,7 +613,7 @@ def parse_auth_token(auth_token: str) -> dict[str, t.Any]:
         if not all(k in raw_data for k in ["ver", "uid", "exp"]):
             raise ValueError("Token missing keys")
         tdata = raw_data
-        if ts := tdata.get("exp"):
+        if not allow_expired and (ts := tdata.get("exp")):
             if ts < int(time.time()):
                 raise SignatureExpired("token[exp] value expired")
     else:
