@@ -248,6 +248,11 @@ class RefreshTokenForm(Form):
         if not self.user:
             self.refresh_token.errors.append(get_message("USER_DOES_NOT_EXIST")[0])
             return False
+        if not self.user.is_active:
+            self.refresh_token.errors.append(get_message("DISABLED_ACCOUNT")[0])
+            return False
+        if self.user.is_locked(self.refresh_token.errors):
+            return False
 
         # If an auth token was provided - validate it and extract freshness
         if self.authentication_token.data:

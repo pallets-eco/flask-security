@@ -442,6 +442,7 @@ class UserMixin(BaseUserMixin):
             - security.us_signin
             - security.forgot_password
             - security.recover_username
+            - security.refresh_token
             - security.wan_signin_response
             - oauthresponse
 
