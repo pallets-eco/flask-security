@@ -25,6 +25,7 @@ Fixes
   :py:data:`SECURITY_MULTI_FACTOR_RECOVERY_CODES_DELETE_ON_DISABLE`).
 - (:issue:`1362`) WebAuthn (passkey) sign-in always set the remember cookie, even if
   "Remember Me" wasn't checked.
+- (:issue:`1358`) Refresh token endpoint should validate locked or non-active accounts
 
 
 Backwards Compatibility Concerns

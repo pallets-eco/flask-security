@@ -696,3 +696,53 @@ def test_refresh_bad_auth_token(app, client, get_message):
     assert response.json["response"]["errors"][0].encode("utf-8") == get_message(
         "INVALID_CODE"
     )
+
+
+def _locked(self, form_error):
+    from flask import request
+
+    if request.endpoint == "security.refresh_token":
+        if self.email == "gal@lp.com":
+            form_error.append("You are not allowed to do that")
+            return True
+    return False
+
+
+@pytest.mark.app_settings(
+    testing_no_cookies=True, TESTING_USER_INJECT=dict(is_locked=_locked)
+)
+@pytest.mark.settings(refresh_token_cookie_name=None)
+def test_override_user_locked(app, client, get_message):
+    response = json_authenticate(client, email="gal@lp.com")
+    refresh_token = response.json["response"]["user"]["refresh_token"]
+    response = client.post(
+        "/refresh-token",
+        json={"refresh_token": refresh_token},
+    )
+    assert response.status_code == 400
+    assert response.json["response"]["errors"] == ["You are not allowed to do that"]
+    assert response.json["response"]["field_errors"]["refresh_token"] == [
+        "You are not allowed to do that"
+    ]
+
+
+@pytest.mark.app_settings(testing_no_cookies=True)
+@pytest.mark.settings(refresh_token_cookie_name=None)
+def test_user_inactive(app, client, get_message):
+    response = json_authenticate(client, email="gal@lp.com")
+    refresh_token = response.json["response"]["user"]["refresh_token"]
+
+    with app.test_request_context("/"):
+        user = app.security.datastore.find_user(email="gal@lp.com")
+        app.security.datastore.deactivate_user(user)
+        app.security.datastore.commit()
+
+    response = client.post(
+        "/refresh-token",
+        json={"refresh_token": refresh_token},
+    )
+    assert response.status_code == 400
+    assert response.json["response"]["errors"] == ["Account is disabled."]
+    assert response.json["response"]["field_errors"]["refresh_token"] == [
+        "Account is disabled."
+    ]
