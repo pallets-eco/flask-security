@@ -801,6 +801,7 @@ def _remember_not_fresh(app, user, **extra):
     # user's - Flask-Login only uses the cookie if the session has no valid user.
     set_request_attr("fs_paa", 0)
     session.pop("fs_paa", None)
+    session.pop("fs_gexp", None)
 
 
 def _request_loader(request):
