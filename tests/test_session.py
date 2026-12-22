@@ -280,11 +280,17 @@ def test_grace(app, clients, get_message, signals):
         assert orig_sid != sess.get("_sid")
 
     assert is_authenticated(clients, get_message)
+    headers = {"Accept": "application/json"}
+    response = clients.get("/fresh", headers=headers)
+    assert response.status_code == 200
 
-    # old session id should also work
+    # old session id should also work - but not be 'fresh'
     with clients.session_transaction() as sess:
         sess["_sid"] = orig_sid
     assert is_authenticated(clients, get_message)
+    headers = {"Accept": "application/json"}
+    response = clients.get("/fresh", headers=headers)
+    assert response.status_code == 401
 
 
 @pytest.mark.changeable()
