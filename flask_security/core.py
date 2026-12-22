@@ -760,6 +760,7 @@ def _user_loader(user_id):
     cookie - the second if there is no active session but there is a remember cookie.
     """
     user = None
+    used_prev_session = False
     if _security.session_protection:
         set_request_attr("fs_session_tracker", None)
         if session.get(cv("SESSION_ID_NAME"), None):
@@ -777,6 +778,7 @@ def _user_loader(user_id):
                 if sess_tracker and user:
                     if sess_tracker.check_session(user, check_prev=True):
                         return None
+                    used_prev_session = True
 
             if not (sess_tracker and user):
                 return None
@@ -791,7 +793,9 @@ def _user_loader(user_id):
         user = _security.datastore.find_user(fs_uniquifier=str(user_id))
     if user and user.active:
         set_request_attr("fs_authn_via", "session")
-        set_request_attr("fs_paa", session.get("fs_paa", 0))
+        # using previous session id isn't fresh
+        paa = 0 if used_prev_session else session.get("fs_paa", 0)
+        set_request_attr("fs_paa", paa)
         return user
     return None
 
