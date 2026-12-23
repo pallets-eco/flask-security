@@ -8,15 +8,15 @@ Flask-Security session protection feature
 :license: MIT, see LICENSE for more details.
 
 Sessions to do:
+- provide way to delete all but callers session
+- CLI support to list sessions?
 - signal on delete?
-- add paa (freshness) in DB
+- add paa (freshness) in DB - this would enable - mark all sessions as not-fresh
 - SID on pre-two-factor then change?
 - regenerate SID on second factor setup?
 - some built-in checks? same user-agent? same IP?
 - Idle timeout (watch for too many Db writes)
 - Max active sessions?
-- If authenticate with prev_session_id - don't regenerate and don't allow things
-  that require fresh.
 - General: do a try/except in _view_commit and raise Conflict...
 """
 
