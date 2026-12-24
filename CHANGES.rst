@@ -25,6 +25,8 @@ Fixes
   :py:data:`SECURITY_MULTI_FACTOR_RECOVERY_CODES_DELETE_ON_DISABLE`).
 - (:issue:`1362`) WebAuthn (passkey) sign-in always set the remember cookie, even if
   "Remember Me" wasn't checked.
+- (:pr:`1371`) Fix for GHSA-9pv9-3wm7-9j2f - Freshness in the session could apply to a
+  user loaded from the remember cookie or authenticated with an auth token.
 - (:issue:`1358`) Refresh token endpoint should validate locked or non-active accounts
 
 
@@ -33,6 +35,8 @@ Backwards Compatibility Concerns
 - The SQLAlchemy User model's `webauthn` and `refresh_trackers` columns must have:
   cascade="all, delete, delete-orphan". The 'delete-orphan' option is new and must be
   added.
+- A user loaded from the remember cookie is never 'fresh', and the freshness grace
+  period is no longer used with auth tokens (as already documented).
 
 Version 5.9.4
 --------------

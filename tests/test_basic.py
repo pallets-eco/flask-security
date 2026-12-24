@@ -34,6 +34,7 @@ from tests.test_utils import (
     json_authenticate,
     logout,
     populate_data,
+    reset_fresh_auth_token,
     verify_token,
     get_existing_session,
 )
@@ -1084,6 +1085,60 @@ def test_remember_fresh(client):
     assert sess
     response = client.get("/fresh", headers={"Content-Type": "application/json"})
     assert response.json["response"]["reauth_required"]
+
+
+def test_remember_fresh_session(client):
+    # Not fresh even if the session sent with the remember cookie is - here a session
+    # with no user, as when issued to someone who then changed their password.
+    authenticate(client, remember=True)
+    with client.session_transaction() as sess:
+        del sess["_user_id"]
+
+    # 2nd request sends the session cookie returned by the 1st.
+    for _ in range(2):
+        response = client.get("/fresh")
+        assert response.status_code == 302
+        assert response.location == "/verify?next=/fresh"
+
+
+def test_fresh_token_grace(app, client):
+    # Grace period (in the session) isn't used with auth tokens.
+    authenticate(client)
+    assert client.get("/fresh").status_code == 200  # sets fs_gexp
+    with client.session_transaction() as sess:
+        del sess["_user_id"]
+
+    token = reset_fresh_auth_token(app, app.config["SECURITY_FRESHNESS"])
+    response = client.get("/fresh", headers={"Authentication-Token": token})
+    assert response.status_code == 302
+    assert response.location == "/verify?next=/fresh"
+
+
+@pytest.mark.changeable()
+def test_remember_attack(app, client):
+    # attacker pilfers a remember cookie and uses it to get a fresh session of victim
+    victim_client = app.test_client()
+    authenticate(victim_client, email="gal@lp.com", remember=True)
+    victim_remember = victim_client.get_cookie("remember_token")
+
+    authenticate(client)
+    attacker_session = client.get_cookie("session")
+    # change password which will make previous session not validate
+    data = {
+        "password": "password",
+        "new_password": "awesome password",
+        "new_password_confirm": "awesome password",
+    }
+    response = client.post("/change", json=data)
+    assert response.status_code == 200
+
+    # now use attacker old session with pilfered remember
+    client.set_cookie(attacker_session.key, attacker_session.value)
+    client.set_cookie(victim_remember.key, victim_remember.value)
+
+    response = client.post("/fresh", follow_redirects=False)
+    assert response.status_code == 302
+    assert "verify" in response.location
 
 
 def test_request_loader_does_not_fail_with_invalid_token(client):
