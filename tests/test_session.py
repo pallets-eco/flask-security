@@ -10,6 +10,7 @@ Session protection functionality tests
 """
 
 import threading
+import time
 from datetime import datetime, timedelta, timezone
 import json
 from unittest import skip
@@ -29,7 +30,6 @@ from tests.test_utils import (
     authenticate,
     init_app_with_options,
     is_authenticated,
-    reset_fresh,
 )
 from tests.test_webauthn import HackWebauthnUtil, reg_first_key
 
@@ -44,7 +44,9 @@ def test_userdatastore(app, clients):
         assert user is not None
 
         expires_at = naive_utcnow() + timedelta(days=1)
-        session_tracker, session_id = datastore.create_session_tracker(user, expires_at)
+        session_tracker, session_id = datastore.create_session_tracker(
+            user, expires_at, time.time()
+        )
         datastore.commit()
         assert session_tracker is not None
         assert session_id != session_tracker.session_id  # should be hashed value
@@ -69,6 +71,7 @@ def test_login_logout(app, clients, signals):
     client.post("/logout")
     with client.session_transaction() as session:
         assert "_sid" not in session
+        assert "fs_paa" not in session
 
     with app.app_context():
         sess, user2 = app.security.datastore.find_session_tracker(sid)
@@ -126,13 +129,14 @@ def test_wan_verify(app, client, signals):
 
 
 @pytest.mark.oauth(oauth=MockAuthlibFlaskClient())
-@pytest.mark.settings(oauth_enable=True)
+@pytest.mark.settings(oauth_enable=True, freshness=timedelta(hours=1))
 def test_oauth_verify(app, client, signals):
-    authenticate(client)
+    with freeze_time(datetime.now(timezone.utc) + timedelta(hours=-2)):
+        authenticate(client)
     with client.session_transaction() as session:
         sid = session["_sid"]
+        assert "fs_paa" not in session
 
-    reset_fresh(client, app.config["SECURITY_FRESHNESS"])
     response = client.get("/login/oauth-verify-response/github", follow_redirects=False)
     assert response.status_code == 302
     with client.session_transaction() as session:
@@ -214,7 +218,7 @@ def test_session_tracker_cascade(app, datastore):
         user = datastore.find_user(email="matt@lp.com")
         expires_at = app.security.datetime_factory() - timedelta(days=1)
         sess_tracker, session_id = datastore.create_session_tracker(
-            user=user, expires_at=expires_at
+            user=user, expires_at=expires_at, paa=time.time()
         )
         datastore.commit()
         assert len(user.session_trackers) == 1

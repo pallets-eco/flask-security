@@ -197,7 +197,7 @@ Session Protection
 For many (most?) web applications, the result of authenticating is a session cookie.
 This cookie represents all the authorities the user has. For usability, many applications
 allow this cookie to have a long lifetime (often until the user closes the browser window).
-Thus, if an attacker can gain access to the session contents - they can perform any
+Thus, if an attacker can gain access to the session contents, they can perform any
 operation the user can. For a good description and mitigations please read:
 `OWASP CheatSheet <https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html>`_
 
@@ -207,7 +207,9 @@ recommended by OWASP (but not all - such as idle timeout).
 A user's sessions are tracked in the database, and ALL sessions have an expiration time
 (regardless/independent of the session cookie expiration time). Any endpoint protected
 with the @auth_required() decorator, will use the session id in the cookie to look up
-the session tracker database record.
+the session tracker database record. The session tracker also stores the 'primary authenticated at'
+aka "paa" aka the freshness value, which when this feature is active is no longer stored as part of
+the session cookie.
 
 .. _redirect_topic:
 
