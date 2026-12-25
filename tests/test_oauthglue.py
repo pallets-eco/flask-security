@@ -50,6 +50,7 @@ class MockProvider:
         self.name = name
         self.raise_exception = None
         self.identity = "matt@lp.com"
+        self.identity_field = "email"
 
     def set_exception(self, raise_exception):
         self.raise_exception = raise_exception
@@ -58,7 +59,7 @@ class MockProvider:
         self.identity = email
 
     def get(self, field, token):
-        resp = MockRequestsResponse({"email": self.identity})
+        resp = MockRequestsResponse({self.identity_field: self.identity})
         return resp
 
     def authorize_access_token(self):
@@ -188,6 +189,52 @@ def test_bad_api(app, sqlalchemy_datastore, get_message):
         )
         in response.data
     )
+
+
+@pytest.mark.oauth(oauth=MockAuthlibFlaskClient())
+@pytest.mark.settings(oauth_enable=True, username_enable=True)
+def test_empty_username(app, client, get_message):
+    # test that if provider returns None, "" or a value that doesn't
+    # pass our validation (such as permitted character classes)
+    # we properly handle that and not do a DB lookup on None...
+    class MyOauthProvider(FsOAuthProvider):
+        def fetch_identity_cb(self, oauth, token):
+            resp = oauth.myoauth.get("user", token=token)
+            profile = resp.json()
+            return "username", profile["username"]
+
+    # Have to register with Oauthglue.
+    app.security.oauthglue.register_provider_ext(MyOauthProvider("myoauth"))
+
+    # add user w/o a username
+    with app.app_context():
+        app.security.datastore.create_user(
+            email="matt2@lp.com",
+            password="password",
+            username="",
+        )
+        app.security.datastore.commit()
+
+    oauth_app = app.security.oauthglue.oauth_app
+    oauth_app.myoauth.identity = ""  # have oauth return an empty username
+    oauth_app.myoauth.identity_field = "username"
+    response = client.get("/login/oauthresponse/myoauth", follow_redirects=True)
+    # this is GHSA-g7xr-rh87-jxrm - not checking for None/null return from oauth
+    # provider or identity mapper
+    # assert b"matt2" in response.data
+    assert get_message("IDENTITY_NOT_REGISTERED", id="None") in response.data
+
+    # try a username that our default config doesn't allow
+    oauth_app.myoauth.identity = "joe-anne"
+    oauth_app.myoauth.identity_field = "username"
+    response = client.get("/login/oauthresponse/myoauth", follow_redirects=True)
+    assert get_message("IDENTITY_NOT_REGISTERED", id="joe-anne") in response.data
+
+    # try returning None
+    oauth_app.myoauth.identity = None
+    oauth_app.myoauth.identity_field = "username"
+    response = client.get("/login/oauthresponse/myoauth", follow_redirects=True)
+    assert get_message("IDENTITY_NOT_REGISTERED", id="None") in response.data
 
 
 @pytest.mark.settings(oauth_enable=True)
