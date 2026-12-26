@@ -251,12 +251,13 @@ def login_user(
         # N.B. session_regenerate can throw a Conflict exception - ensure
         # that any emails, signals, etc are AFTER this.
         if sess_tracker := get_request_attr("fs_session_tracker"):
-            session_regenerate(user, sess_tracker)
+            session_regenerate(user, sess_tracker, paa=time.time())
         else:
-            setup_new_session_tracker(user)
+            setup_new_session_tracker(user, paa=time.time())
+    else:
+        session["fs_paa"] = time.time()  # Primary authentication at - timestamp
 
     session["fs_cc"] = "set"  # CSRF cookie
-    session["fs_paa"] = time.time()  # Primary authentication at - timestamp
 
     identity_changed.send(
         current_app._get_current_object(),  # type: ignore[attr-defined]

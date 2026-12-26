@@ -511,6 +511,7 @@ def mongoengine_setup(app, tmpdir, realmongodburl):
         expires_at = DateTimeField(required=True)
         prev_session_id = StringField(max_length=64, required=False)
         prev_expires_at = DateTimeField(required=False)
+        paa = IntField(default=0)
         user = ReferenceField("User")
 
         meta = {
@@ -1064,6 +1065,7 @@ def peewee_setup(app, tmpdir, realdburl):
         expires_at = DateTimeField(null=False)
         prev_session_id = TextField(unique=True, null=True)
         prev_expires_at = DateTimeField(null=True)
+        paa = IntegerField()
         user = ForeignKeyField(User, backref="session_trackers")
 
     class UserRoles(db.Model):

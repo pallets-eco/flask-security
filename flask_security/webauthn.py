@@ -939,10 +939,12 @@ def webauthn_verify_response(token: str) -> ResponseReturnValue:
         form.cred.sign_count = form.authentication_verification.new_sign_count
         _datastore.put(form.cred)
 
-        # verified - so set freshness time.
-        session["fs_paa"] = time.time()
-        # regenerate session id
-        session_regenerate(form.user)
+        if _security.session_protection:
+            # regenerate session id and set fresh
+            session_regenerate(current_user, paa=time.time())
+        else:
+            # verified - so set freshness time.
+            session["fs_paa"] = time.time()
 
         if _security._want_json(request):
             return base_render_json(
