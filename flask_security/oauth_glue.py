@@ -108,15 +108,21 @@ def _oauth_response_common(name: str) -> tuple[t.Any, UserMixin | None] | t.NoRe
         _security.oauthglue.oauth_app, token
     )
     # we only allow configured IDENTITY_ATTRIBUTES and run
-    # the mapper (which for email will normalize it)
+    # the mapper (which will normalize and validate it)
     if not (uia := get_identity_attribute(field_name)):
         raise OAuthError(
             error="Config error",
             description=f"Invalid identity attribute: {field_name}",
         )
-    field_value = uia["mapper"](field_value)
-    user = _security.datastore.find_user(**{field_name: field_value})
-    return field_value, user
+    if not field_value:
+        return None, None
+    clean_field_value = uia["mapper"](field_value)
+    if clean_field_value:
+        user = _security.datastore.find_user(**{field_name: clean_field_value})
+        return clean_field_value, user
+    else:
+        # it's possible that our mapper disallowed the value
+        return field_value, None
 
 
 def oauthresponse(name: str) -> ResponseValue:
