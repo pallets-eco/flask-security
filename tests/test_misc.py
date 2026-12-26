@@ -5,11 +5,11 @@ test_misc
 Lots of tests
 
 :copyright: (c) 2012 by Matt Wright.
-:copyright: (c) 2019-2025 by J. Christopher Wagner (jwag).
+:copyright: (c) 2019-2026 by J. Christopher Wagner (jwag).
 :license: MIT, see LICENSE for more details.
 """
 
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 import hashlib
 from unittest import mock
 import re
@@ -18,10 +18,12 @@ import time
 import typing as t
 
 import pytest
+from freezegun import freeze_time
 
 from itsdangerous import BadTimeSignature
 from wtforms.validators import DataRequired, Length
 
+from tests.conftest import sp_param
 from tests.test_utils import (
     authenticate,
     capture_flashes,
@@ -30,6 +32,7 @@ from tests.test_utils import (
     check_signals,
     check_xlation,
     get_csrf_token,
+    get_form_action,
     init_app_with_options,
     json_authenticate,
     logout,
@@ -41,7 +44,7 @@ from tests.test_utils import (
 from tests.test_webauthn import HackWebauthnUtil, reg_2_keys
 
 from flask import Flask, abort, request, Response
-from flask_security import Security
+from flask_security import Security, auth_required, roles_required
 from flask_security.forms import (
     ChangePasswordForm,
     ConfirmRegisterForm,
@@ -60,7 +63,6 @@ from flask_security.forms import (
     email_required,
     valid_user_email,
 )
-from flask_security import auth_required, roles_required
 from flask_security.utils import (
     base_render_json,
     _encode_string,
@@ -940,29 +942,30 @@ def test_phone_util_override(app, sqlalchemy_datastore):
         assert uia_phone_mapper("55") == "very-canonical"
 
 
+@pytest.mark.parametrize("app", sp_param, indirect=True)
 def test_authn_freshness(
     app: "Flask", client: "FlaskClient", get_message: t.Callable[..., bytes]
 ) -> None:
     """Test freshness using default reauthn_handler"""
 
-    @auth_required(within=30, grace=0)
+    @auth_required(within=lambda: timedelta(hours=4), grace=0)
     def myview():
         return Response(status=200)
 
-    @auth_required(within=0.001, grace=0)
+    @auth_required(within=lambda: timedelta(minutes=5), grace=0)
     def myspecialview():
         return Response(status=200)
 
     app.add_url_rule("/myview", view_func=myview, methods=["GET"])
     app.add_url_rule("/myspecialview", view_func=myspecialview, methods=["GET"])
-    authenticate(client)
+    with freeze_time(datetime.now(timezone.utc) + timedelta(hours=-3)):
+        authenticate(client)
 
     # This should work and not be redirected
     response = client.get("/myview", follow_redirects=False)
     assert response.status_code == 200
 
     # This should require additional authn and redirect to verify
-    time.sleep(0.1)
     with capture_flashes() as flashes:
         response = client.get("/myspecialview", follow_redirects=False)
         assert response.status_code in [302, 303]
@@ -980,6 +983,7 @@ def test_authn_freshness(
     ) == get_message("REAUTHENTICATION_REQUIRED")
 
 
+@pytest.mark.parametrize("app", sp_param, indirect=True)
 def test_authn_freshness_handler(app, client, get_message):
     """Test with our own handler"""
 
@@ -991,24 +995,25 @@ def test_authn_freshness_handler(app, client, get_message):
             return app.security._render_json(payload, 401, headers, None)
         abort(500)
 
-    @auth_required(within=30, grace=0)
+    @auth_required(within=lambda: timedelta(hours=4), grace=0)
     def myview():
         return Response(status=200)
 
-    @auth_required(within=0.001, grace=0)
+    @auth_required(within=lambda: timedelta(minutes=5), grace=0)
     def myspecialview():
         return Response(status=200)
 
     app.add_url_rule("/myview", view_func=myview, methods=["GET"])
     app.add_url_rule("/myspecialview", view_func=myspecialview, methods=["GET"])
-    authenticate(client)
+
+    with freeze_time(datetime.now(timezone.utc) + timedelta(hours=-3)):
+        authenticate(client)
 
     # This should work and not be redirected
     response = client.get("/myview", follow_redirects=False)
     assert response.status_code == 200
 
     # This should require additional authn
-    time.sleep(0.1)
     response = client.get("/myspecialview", follow_redirects=False)
     assert response.status_code == 500
 
@@ -1049,6 +1054,7 @@ def test_default_authn_bp(app, client):
     assert response.location == "/myprefix/verify?next=/myview"
 
 
+@pytest.mark.parametrize("app", sp_param, indirect=True)
 def test_authn_freshness_grace(app, client, get_message):
     # Test that grace override within.
     @auth_required(within=lambda: timedelta(minutes=30), grace=10)
@@ -1061,14 +1067,22 @@ def test_authn_freshness_grace(app, client, get_message):
 
     app.add_url_rule("/myview", view_func=myview, methods=["GET"])
     app.add_url_rule("/myspecialview", view_func=myspecialview, methods=["GET"])
-    authenticate(client)
 
-    # This should work and not be redirected
+    # set time so that it is fresh for 'myview' but not for 'myspeciaview',
+    # but still within 'grace'
+    with freeze_time(datetime.now(timezone.utc) + timedelta(minutes=-5)):
+        authenticate(client)
+
+    with client.session_transaction() as session:
+        assert "fs_gexp" not in session
+
+    # This should work and not be redirected and set fs_gexp
     response = client.get("/myview", follow_redirects=False)
     assert response.status_code == 200
+    with client.session_transaction() as session:
+        assert "fs_gexp" in session
 
     # This should NOT require additional authn
-    time.sleep(0.1)
     response = client.get("/myspecialview", follow_redirects=False)
     assert response.status_code == 200
 
@@ -1127,10 +1141,12 @@ def test_authn_freshness_nc_no_fresh(app, client_nc, get_message):
     assert response.json["response"]["recovery_codes"] == []
 
 
+@pytest.mark.parametrize("app", sp_param, indirect=True)
+@pytest.mark.settings(freshness=timedelta(hours=2))
 def test_verify_fresh(app, client, get_message):
     # Hit a fresh-required endpoint and walk through verify
-    authenticate(client)
-    reset_fresh(client, app.config["SECURITY_FRESHNESS"])
+    with freeze_time(datetime.now(timezone.utc) + timedelta(hours=-3)):
+        authenticate(client)
 
     with capture_flashes() as flashes:
         response = client.get("/fresh", follow_redirects=True)
@@ -1139,13 +1155,8 @@ def test_verify_fresh(app, client, get_message):
     assert flashes[0]["message"].encode("utf-8") == get_message(
         "REAUTHENTICATION_REQUIRED"
     )
-    form_response = response.data.decode("utf-8")
-    matcher = re.match(
-        r'.*action="([^"]*)".*', form_response, re.IGNORECASE | re.DOTALL
-    )
-    verify_url = matcher.group(1)
 
-    reset_fresh(client, app.config["SECURITY_FRESHNESS"])
+    verify_url = get_form_action(response)
     response = client.get(verify_url)
     assert b"Reauthenticate" in response.data
 
@@ -1164,12 +1175,14 @@ def test_verify_fresh(app, client, get_message):
     assert b"Fresh Only" in response.data
 
 
+@pytest.mark.parametrize("app", sp_param, indirect=True)
+@pytest.mark.settings(freshness=timedelta(hours=2))
 def test_verify_fresh_json(app, client, get_message, signals):
     # Hit a fresh-required endpoint and walk through verify
-    authenticate(client)
+    with freeze_time(datetime.now(timezone.utc) + timedelta(hours=-3)):
+        authenticate(client)
     headers = {"Accept": "application/json", "Content-Type": "application/json"}
 
-    reset_fresh(client, app.config["SECURITY_FRESHNESS"])
     response = client.get("/fresh", headers=headers)
     assert response.status_code == 401
     assert response.json["response"]["reauth_required"]
@@ -1195,7 +1208,11 @@ def test_verify_fresh_json(app, client, get_message, signals):
     response = client.get("/fresh", headers=headers)
     assert response.status_code == 200
     assert response.json["title"] == "Fresh Only"
-    check_signals(signals, "user_failed_authn")
+    if app.config["SECURITY_SESSION_PROTECTION"]:
+        sigs = ["user_failed_authn", "session_tracker_created", "session_regenerated"]
+    else:
+        sigs = ["user_failed_authn"]
+    check_signals(signals, sigs)
 
 
 @pytest.mark.changeable()

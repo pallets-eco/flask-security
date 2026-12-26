@@ -226,10 +226,12 @@ def oauth_verify_response(name: str) -> ResponseValue:
         return oauth_provider.oauth_response_failure("VERIFY_ERROR_VIEW", e)
     next_loc = session.pop("fs_oauth_next", None)
     if user and user.email == current_user.email:
-        # regenerate session id
-        session_regenerate(user)
-        # verified - so set freshness time.
-        session["fs_paa"] = time.time()
+        if _security.session_protection:
+            # regenerate session id and set fresh
+            session_regenerate(current_user, paa=time.time())
+        else:
+            # verified - so set freshness time.
+            session["fs_paa"] = time.time()
         if cv("REDIRECT_BEHAVIOR") == "spa":
             redirect_url = get_url(
                 cv("POST_OAUTH_VERIFY_VIEW"), qparams=user.get_redirect_qparams()

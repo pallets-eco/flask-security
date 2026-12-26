@@ -258,10 +258,12 @@ def verify() -> ResponseReturnValue:
         # form may have called verify_and_update_password()
         after_this_request(_view_commit)
 
-        # verified - so set freshness time.
-        session["fs_paa"] = time.time()
-        # regenerate session id
-        session_regenerate(current_user)
+        if _security.session_protection:
+            # regenerate session id and set fresh
+            session_regenerate(current_user, paa=time.time())
+        else:
+            # verified - so set freshness time.
+            session["fs_paa"] = time.time()
 
         if _security._want_json(request):
             return base_render_json(

@@ -74,6 +74,7 @@ class FsSessionTrackerMixin(SessionTrackerMixin):
     create_datetime: Mapped[datetime.datetime] = mapped_column(
         server_default=func.now()
     )
+    paa: Mapped[int] = mapped_column(nullable=True)
 
     @declared_attr
     def user_id(cls) -> Mapped[int]:

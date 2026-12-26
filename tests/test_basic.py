@@ -19,7 +19,7 @@ from flask_security import uia_email_mapper
 from flask_security.decorators import auth_required
 from flask_principal import identity_loaded
 
-from tests.conftest import v2_param
+from tests.conftest import v2_param, sp_param
 from tests.test_utils import (
     authenticate,
     capture_flashes,
@@ -36,7 +36,6 @@ from tests.test_utils import (
     populate_data,
     reset_fresh_auth_token,
     verify_token,
-    get_existing_session,
 )
 
 
@@ -1070,6 +1069,7 @@ def test_remember_token(client):
     assert b"Profile Page" in response.data
 
 
+@pytest.mark.parametrize("app", sp_param, indirect=True)
 def test_remember_fresh(client):
     # authenticating via remember cookie shouldn't be considered fresh
     response = authenticate(client, follow_redirects=False, remember=True)
@@ -1081,8 +1081,6 @@ def test_remember_fresh(client):
     response = client.get("/profile", follow_redirects=True)
     assert b"Profile Page" in response.data
 
-    sess = get_existing_session(client)
-    assert sess
     response = client.get("/fresh", headers={"Content-Type": "application/json"})
     assert response.json["response"]["reauth_required"]
 

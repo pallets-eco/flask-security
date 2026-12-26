@@ -659,10 +659,12 @@ def us_verify() -> ResponseReturnValue:
     code_methods = _compute_active_code_methods(current_user)
 
     if form.validate_on_submit():
-        # verified - so set freshness time.
-        session["fs_paa"] = time.time()
-        # regenerate session id
-        session_regenerate(form.user)
+        if _security.session_protection:
+            # regenerate session id and set fresh
+            session_regenerate(current_user, paa=time.time())
+        else:
+            # verified - so set freshness time.
+            session["fs_paa"] = time.time()
 
         if _security._want_json(request):
             return base_render_json(

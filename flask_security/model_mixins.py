@@ -515,6 +515,7 @@ class SessionTrackerMixin:
         prev_session_id: str
         prev_expires_at: datetime
         create_datetime: datetime
+        paa: int | float  # primary authenticated at - freshness
         user_id: int
 
         def __init__(self, **kwargs: t.Any): ...

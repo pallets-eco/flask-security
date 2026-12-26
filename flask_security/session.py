@@ -11,7 +11,7 @@ Sessions to do:
 - provide way to delete all but callers session
 - CLI support to list sessions?
 - signal on delete?
-- add paa (freshness) in DB - this would enable - mark all sessions as not-fresh
+- possible mark all sessions as non-fresh on certain acct changes such as two-factor etc
 - SID on pre-two-factor then change?
 - regenerate SID on second factor setup?
 - some built-in checks? same user-agent? same IP?
@@ -38,7 +38,9 @@ from .utils import (
 
 
 def session_regenerate(
-    user: UserMixin, sess_tracker: SessionTrackerMixin | None = None
+    user: UserMixin,
+    sess_tracker: SessionTrackerMixin | None = None,
+    paa: int | float = 0,
 ) -> bool:
     """Change session id leaving other session tracking info intact.
     Caller must commit datastore if necessary
@@ -52,14 +54,15 @@ def session_regenerate(
         grace_expires_at = _security.datetime_factory() + cv("SESSION_GRACE_AGE")
         if grace_expires_at > sess_tracker.expires_at:
             grace_expires_at = sess_tracker.expires_at
-        new_session_id = _datastore.session_regenerate(
+        new_session_id = _datastore.regenerate_session_tracker(
             user,
             sess_tracker,
             prev_session_id=sess_tracker.session_id,
             prev_expires_at=grace_expires_at,
+            paa=int(paa),
         )
     else:
-        new_session_id = _datastore.session_regenerate(user, sess_tracker)
+        new_session_id = _datastore.regenerate_session_tracker(user, sess_tracker, paa)
     if new_session_id:
         session[cv("SESSION_ID_NAME")] = new_session_id
 
@@ -82,7 +85,9 @@ def _loaded_from_remember(app, user, **data):
     setup_new_session_tracker(user)
 
 
-def setup_new_session_tracker(user: UserMixin) -> SessionTrackerMixin:
+def setup_new_session_tracker(
+    user: UserMixin, paa: int | float = 0
+) -> SessionTrackerMixin:
     # Create a new session tracker and install it in request context and
     # session
 
@@ -90,7 +95,7 @@ def setup_new_session_tracker(user: UserMixin) -> SessionTrackerMixin:
     _datastore.cleanup_session_trackers(user)
 
     expires_at = _security.datetime_factory() + cv("SESSION_MAX_AGE")
-    sess_tracker, session_id = _datastore.create_session_tracker(user, expires_at)
+    sess_tracker, session_id = _datastore.create_session_tracker(user, expires_at, paa)
     set_request_attr("fs_session_tracker", sess_tracker)
     session[cv("SESSION_ID_NAME")] = session_id
     after_this_request(_view_commit)

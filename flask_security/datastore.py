@@ -358,7 +358,7 @@ class UserDatastore:
     def set_uniquifier(self, user: UserMixin, uniquifier: str | None = None) -> None:
         """Set user's Flask-Security identity key.
         This will immediately render outstanding auth tokens,
-        session cookies and remember cookies invalid.
+        session cookies, session trackers, and remember cookies invalid.
 
         :param user: User to modify
         :param uniquifier: Unique value - if none then uuid.uuid4().hex is used
@@ -504,6 +504,9 @@ class UserDatastore:
 
         .. versionchanged:: 5.9.0
             Added refresh tracker reset.
+
+        .. versionchanged:: 5.10.0
+            Added deleting session trackers.
         """
         self.set_uniquifier(user)
         self.set_token_uniquifier(user)
@@ -829,11 +832,12 @@ class UserDatastore:
         self,
         user: UserMixin,
         expires_at: datetime,
+        paa: int | float,
         **kwargs: t.Any,
     ) -> tuple[SessionTrackerMixin, str]:
-        """Create a new session tracker and append to list of sessions for user
-        kwargs are sent to ORM. The session_id hash is stored in the DB as a defense
-        against an exposed DB.
+        """Create a new session tracker and append to list of sessions for user.
+        ``kwargs`` are sent to ORM. The session_id hash is stored in the DB as a defense
+        against an exposed DB. ``paa`` is usually ``time.time()`` or 0.
         Returns the tracker AND the session ID (tracker has a hashed version)
 
         .. versionadded:: 5.10.0
@@ -848,6 +852,7 @@ class UserDatastore:
             expires_at=expires_at,
             prev_session_id=None,
             prev_expires_at=None,
+            paa=int(paa),
             **kwargs,
         )
         user.session_trackers.append(session_tracker)
@@ -895,10 +900,11 @@ class UserDatastore:
         self.put(user)
         self.reload(user)
 
-    def session_regenerate(
+    def regenerate_session_tracker(
         self,
         user: UserMixin,
         session_tracker: SessionTrackerMixin,
+        paa: int | float,
         prev_session_id: str | None = None,
         prev_expires_at: datetime | None = None,
     ) -> str | None:
@@ -913,7 +919,9 @@ class UserDatastore:
         this can raise werkzeug.exceptions.Conflict.
 
         This method also updates fs_uniquifier in the session_tracker - since it might
-        have changed (e.g. change password)
+        have changed (e.g. change password).
+
+        ``paa`` is usually ``time.time()`` or 0.
 
         .. versionadded:: 5.10.0
         """
@@ -1200,10 +1208,11 @@ class SQLAlchemyUserDatastore(SQLAlchemyDatastore, UserDatastore):
 
         return None, None
 
-    def session_regenerate(
+    def regenerate_session_tracker(
         self,
         user: UserMixin,
         session_tracker: SessionTrackerMixin,
+        paa: int | float,
         prev_session_id: str | None = None,
         prev_expires_at: datetime | None = None,
     ) -> str | None:
@@ -1227,6 +1236,7 @@ class SQLAlchemyUserDatastore(SQLAlchemyDatastore, UserDatastore):
                 prev_session_id=prev_session_id if prev_session_id else None,
                 prev_expires_at=prev_expires_at,
                 fs_uniquifier=user.fs_uniquifier,
+                paa=int(paa),
             )
         )
 
@@ -1499,6 +1509,7 @@ class MongoEngineUserDatastore(MongoEngineDatastore, UserDatastore):
         self,
         user: UserMixin,
         expires_at: datetime,
+        paa: int | float,
         **kwargs: t.Any,
     ) -> tuple[SessionTrackerMixin, str]:
 
@@ -1512,6 +1523,7 @@ class MongoEngineUserDatastore(MongoEngineDatastore, UserDatastore):
             expires_at=expires_at,
             prev_session_id=None,
             prev_expires_at=None,
+            paa=paa,
             **kwargs,
         )
         user.session_trackers.append(sess_tracker)
@@ -1544,10 +1556,11 @@ class MongoEngineUserDatastore(MongoEngineDatastore, UserDatastore):
 
         return sess_tracker, None
 
-    def session_regenerate(
+    def regenerate_session_tracker(
         self,
         user: UserMixin,
         session_tracker: SessionTrackerMixin,
+        paa: int | float,
         prev_session_id: str | None = None,
         prev_expires_at: datetime | None = None,
     ) -> str | None:
@@ -1562,6 +1575,7 @@ class MongoEngineUserDatastore(MongoEngineDatastore, UserDatastore):
             prev_session_id=prev_session_id if prev_session_id else None,
             prev_expires_at=prev_expires_at,
             fs_uniquifier=user.fs_uniquifier,
+            paa=int(paa),
         )
         self.commit()
         self.reload(session_tracker)
@@ -1801,6 +1815,7 @@ class PeeweeUserDatastore(PeeweeDatastore, UserDatastore):
         self,
         user: UserMixin,
         expires_at: datetime,
+        paa: int | float,
         **kwargs: dict[str, t.Any],
     ) -> tuple[SessionTrackerMixin, str]:
         assert self.session_tracker_model
@@ -1813,6 +1828,7 @@ class PeeweeUserDatastore(PeeweeDatastore, UserDatastore):
             expires_at=expires_at,
             prev_session_id=None,
             prev_expires_at=None,
+            paa=paa,
             **kwargs,
         )
         # user.session_trackers.append(session_tracker)
@@ -1863,10 +1879,11 @@ class PeeweeUserDatastore(PeeweeDatastore, UserDatastore):
         except self.session_tracker_model.DoesNotExist:  # type: ignore[attr-defined]
             return None, None
 
-    def session_regenerate(
+    def regenerate_session_tracker(
         self,
         user: UserMixin,
         session_tracker: SessionTrackerMixin,
+        paa: int | float,
         prev_session_id: str | None = None,
         prev_expires_at: datetime | None = None,
     ) -> str | None:
@@ -1880,6 +1897,7 @@ class PeeweeUserDatastore(PeeweeDatastore, UserDatastore):
                 prev_session_id=prev_session_id if prev_session_id else None,
                 prev_expires_at=prev_expires_at,
                 fs_uniquifier=user.fs_uniquifier,
+                paa=int(paa),
             )
             .where(
                 stm.session_id == session_tracker.session_id,

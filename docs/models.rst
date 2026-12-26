@@ -410,6 +410,7 @@ The `FsSessionTracker` model requires the following fields:
 * ``expires_at`` (datetime, non-nullable)
 * ``prev_session_id`` (string, 64 bytes, indexed, nullable, unique)
 * ``prev_expires_at`` (datetime, nullable)
+* ``paa`` (int, nullable)
 
 The User record needs to have a list of session trackers.
 
