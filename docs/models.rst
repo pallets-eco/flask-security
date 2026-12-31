@@ -3,6 +3,35 @@
 Models
 ======
 
+.. _models_atomicity:
+
+Concurrent Request Handling
+----------------------------
+
+All of Flask-Security's endpoints manipulate, via the database, the models
+described below. The canonical flow is to process the request input,
+validate with current database contents, perform the update and schedule
+a commit with Flask's after_this_request(). This makes it simple and consistent
+if the application wants/needs to also update e.g. the User record, as part of the
+request - all the changes will be committed simultaneously. Also - if there are any
+errors during the request - ALL the changes will be rolledback/discarded.
+
+If there are simultaneous requests that update the same portions of the models,
+the last one wins.
+
+One-Time tokens, codes, links
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Many Flask-Security endpoints - e.g. forgot-password - create a one-time
+token/link, usually sent via email, that the user/client then uses to complete the operation.
+In this context, one-time does NOT guarantee that concurrent usage of the token/link
+won't result in BOTH requests succeeding - the database values will be whichever
+request finished last. Even in this case, Flask-Security guarantees that the resultant
+database record will be consistent - one or the other request's values will be stored.
+Flask-Security considers the vulnerability that permitted an attacker to posses the
+link or token to be the critical one - given that the attacker can use the token/link
+at any time - and the probability of racing with the victim is extremely small.
+
 Basics
 ------
 
