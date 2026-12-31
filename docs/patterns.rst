@@ -19,6 +19,9 @@ Security Patterns
     header MUST be validated - either by settings Flask's `TRUSTED_HOSTS <https://flask.palletsprojects.com/en/stable/config/#TRUSTED_HOSTS>`_
     configuration or via some other mechanism.
 
+.. important::
+    Please read :ref:`Concurrent Request Handling <models_atomicity>` to understand how Flask-Security
+    handles concurrent requests with single use tokens and links.
 
 Authentication and Authorization
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

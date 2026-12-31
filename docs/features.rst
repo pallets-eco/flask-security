@@ -170,6 +170,13 @@ sms for up to 2 minutes. The QR code used to supply the authenticator app with
 the secret is generated using the `qrcode <https://pypi.org/project/qrcode/>`_ library.
 Please read :ref:`2fa_theory_of_operation` for more details.
 
+.. important::
+
+    Flask-Security doesn't implement any replay-attack protection out of the box
+    as suggested by:
+    https://passlib.readthedocs.io/en/stable/narr/totp-tutorial.html#match-verify.
+    Please read :py:class:`flask_security.Totp`
+
 The Two-factor feature offers the ability for a user to 'rescue' themselves if
 they lose track of their secondary factor device. Rescue options include sending
 a one time code via email, send an email to the application admin, and using a previously
